@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    background-color: #070514;
+    color: #f8fafc;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    min-height: 100vh;
+  }
+}
+
+/* Clases de apoyo personalizadas para los estilos de las tarjetas */
+.cardBg {
+  background-color: rgba(15, 13, 33, 0.85);
+}
+
+.cardBorder {
+  border-color: rgba(147, 51, 234, 0.25);
+}
+
+.darkBg {
+  background-color: #070514;
+}
+
+.glow-purple {
+  box-shadow: 0 0 40px -8px rgba(147, 51, 234, 0.35);
+}
+
+.glow-teal {
+  box-shadow: 0 0 40px -8px rgba(20, 184, 166, 0.35);
+}
+
+/* Scrollbar personalizado */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #070514;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a2256;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #9333ea;
+}
