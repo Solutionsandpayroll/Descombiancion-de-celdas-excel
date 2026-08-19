@@ -18,8 +18,8 @@ import {
 
 import {
   analyzeGTNFile,
-  processGTNExcel,
-  downloadWorkbook,
+  processExcelWithJSZip,
+  downloadProcessedExcel,
 } from "./utils/excelProcessor";
 
 import logoImage from "./assets/logo.jpeg";
@@ -28,10 +28,9 @@ import "./App.css";
 
 
 function App() {
-
-  // ==========================================================
-  // ESTADOS
-  // ==========================================================
+  /* =========================================================
+     ESTADOS
+  ========================================================= */
 
   const [file, setFile] = useState(null);
 
@@ -39,27 +38,37 @@ function App() {
 
   const [status, setStatus] = useState("idle");
 
-  const [processedWb, setProcessedWb] = useState(null);
+  const [processedZip, setProcessedZip] =
+    useState(null);
 
-  const [errorMessage, setErrorMessage] = useState("");
+  const [errorMessage, setErrorMessage] =
+    useState("");
 
-  const [isDragging, setIsDragging] = useState(false);
+  const [isDragging, setIsDragging] =
+    useState(false);
 
-  // Estado para abrir/cerrar "Cómo usar"
-  const [showHelp, setShowHelp] = useState(false);
+  const [showHelp, setShowHelp] =
+    useState(false);
+
+  /*
+   * Workbook utilizado solamente para la
+   * vista previa.
+   */
+  const [previewWorkbook, setPreviewWorkbook] =
+    useState(null);
 
 
-  // ==========================================================
-  // VALIDAR ARCHIVO
-  // ==========================================================
+  /* =========================================================
+     VALIDAR ARCHIVO
+  ========================================================= */
 
   const isExcelFile = (selectedFile) => {
-
     if (!selectedFile) {
       return false;
     }
 
-    const name = selectedFile.name.toLowerCase();
+    const name =
+      selectedFile.name.toLowerCase();
 
     return (
       name.endsWith(".xlsx") ||
@@ -68,18 +77,18 @@ function App() {
   };
 
 
-  // ==========================================================
-  // CARGAR ARCHIVO
-  // ==========================================================
+  /* =========================================================
+     CARGAR ARCHIVO
+  ========================================================= */
 
-  const handleFileDrop = async (selectedFile) => {
-
+  const handleFileDrop = async (
+    selectedFile
+  ) => {
     if (!selectedFile) {
       return;
     }
 
     if (!isExcelFile(selectedFile)) {
-
       setStatus("error");
 
       setErrorMessage(
@@ -97,23 +106,42 @@ function App() {
 
     setFileInfo(null);
 
-    setProcessedWb(null);
+    setProcessedZip(null);
 
+    setPreviewWorkbook(null);
 
     try {
-
-      const info = await analyzeGTNFile(
-        selectedFile
-      );
+      /*
+       * Analizar con JSZip.
+       */
+      const info =
+        await analyzeGTNFile(
+          selectedFile
+        );
 
       setFileInfo(info);
 
-      setProcessedWb(info.workbook);
+      /*
+       * Para la vista previa usamos XLSX.
+       */
+      const data =
+        await selectedFile.arrayBuffer();
+
+      const workbook =
+        XLSX.read(data, {
+          type: "array",
+          cellStyles: true,
+          cellDates: true,
+          cellFormula: true,
+        });
+
+      setPreviewWorkbook(
+        workbook
+      );
 
       setStatus("ready");
 
     } catch (error) {
-
       console.error(error);
 
       setStatus("error");
@@ -121,66 +149,65 @@ function App() {
       setErrorMessage(
         "No se pudo leer el archivo Excel. Verifica que el archivo no esté dañado."
       );
-
     }
   };
 
 
-  // ==========================================================
-  // INPUT
-  // ==========================================================
+  /* =========================================================
+     INPUT
+  ========================================================= */
 
-  const handleFileChange = (event) => {
-
+  const handleFileChange = (
+    event
+  ) => {
     const selectedFile =
       event.target.files?.[0];
 
     if (selectedFile) {
-
       handleFileDrop(
         selectedFile
       );
-
     }
   };
 
 
-  // ==========================================================
-  // DRAG OVER
-  // ==========================================================
+  /* =========================================================
+     DRAG OVER
+  ========================================================= */
 
-  const handleDragOver = (event) => {
-
+  const handleDragOver = (
+    event
+  ) => {
     event.preventDefault();
 
     event.stopPropagation();
 
     setIsDragging(true);
-
   };
 
 
-  // ==========================================================
-  // DRAG LEAVE
-  // ==========================================================
+  /* =========================================================
+     DRAG LEAVE
+  ========================================================= */
 
-  const handleDragLeave = (event) => {
-
+  const handleDragLeave = (
+    event
+  ) => {
     event.preventDefault();
 
     event.stopPropagation();
 
     setIsDragging(false);
-
   };
 
 
-  // ==========================================================
-  // DROP
-  // ==========================================================
+  /* =========================================================
+     DROP
+  ========================================================= */
 
-  const handleDrop = (event) => {
-
+  const handleDrop = (
+    event
+  ) => {
     event.preventDefault();
 
     event.stopPropagation();
@@ -191,22 +218,19 @@ function App() {
       event.dataTransfer.files?.[0];
 
     if (droppedFile) {
-
       handleFileDrop(
         droppedFile
       );
-
     }
   };
 
 
-  // ==========================================================
-  // PROCESAR EXCEL
-  // ==========================================================
+  /* =========================================================
+     PROCESAR
+  ========================================================= */
 
   const handleProcess = async () => {
-
-    if (!processedWb) {
+    if (!file) {
       return;
     }
 
@@ -215,132 +239,161 @@ function App() {
     setErrorMessage("");
 
     try {
+      await new Promise(
+        (resolve) =>
+          setTimeout(
+            resolve,
+            400
+          )
+      );
 
-      await new Promise((resolve) => {
-        setTimeout(resolve, 500);
-      });
-
-      const cleanWorkbook =
-        await processGTNExcel(
-          processedWb
+      /*
+       * Procesar el archivo ORIGINAL
+       * utilizando JSZip.
+       */
+      const result =
+        await processExcelWithJSZip(
+          file
         );
 
-      setProcessedWb(
-        cleanWorkbook
+      setProcessedZip(
+        result
+      );
+
+      /*
+       * Crear vista previa del archivo
+       * procesado utilizando XLSX.
+       */
+      const processedArrayBuffer =
+        await result.generateAsync({
+          type: "arraybuffer",
+        });
+
+      const workbook =
+        XLSX.read(
+          processedArrayBuffer,
+          {
+            type: "array",
+            cellStyles: true,
+            cellDates: true,
+            cellFormula: true,
+          }
+        );
+
+      setPreviewWorkbook(
+        workbook
       );
 
       setStatus("success");
 
     } catch (error) {
-
-      console.error(error);
+      console.error(
+        "ERROR PROCESANDO:",
+        error
+      );
 
       setStatus("error");
 
       setErrorMessage(
-        "Ocurrió un error al descombinar las celdas del archivo."
+        error?.message ||
+          "Ocurrió un error al descombinar las celdas del archivo."
       );
-
     }
   };
 
 
-  // ==========================================================
-  // DESCARGAR EXCEL
-  // ==========================================================
+  /* =========================================================
+     DESCARGAR
+  ========================================================= */
 
-  const handleDownload = () => {
-
-    if (!processedWb || !file) {
+  const handleDownload = async () => {
+    if (!processedZip || !file) {
       return;
     }
 
     try {
-
-      downloadWorkbook(
-        processedWb,
+      await downloadProcessedExcel(
+        processedZip,
         file.name
       );
 
     } catch (error) {
-
-      console.error(error);
+      console.error(
+        "ERROR DESCARGANDO:",
+        error
+      );
 
       setStatus("error");
 
       setErrorMessage(
         "No fue posible generar el archivo corregido."
       );
-
     }
   };
 
 
-  // ==========================================================
-  // REINICIAR
-  // ==========================================================
+  /* =========================================================
+     REINICIAR
+  ========================================================= */
 
   const resetAll = () => {
-
     setFile(null);
 
     setFileInfo(null);
 
-    setProcessedWb(null);
+    setProcessedZip(null);
+
+    setPreviewWorkbook(null);
 
     setStatus("idle");
 
     setErrorMessage("");
 
     setIsDragging(false);
-
   };
 
 
-  // ==========================================================
-  // TAMAÑO
-  // ==========================================================
+  /* =========================================================
+     FORMATO TAMAÑO
+  ========================================================= */
 
-  const formatFileSize = (bytes) => {
-
+  const formatFileSize = (
+    bytes
+  ) => {
     if (!bytes) {
       return "0 KB";
     }
 
-    const kb = bytes / 1024;
+    const kb =
+      bytes / 1024;
 
     if (kb < 1024) {
-
       return `${kb.toFixed(1)} KB`;
-
     }
 
-    const mb = kb / 1024;
+    const mb =
+      kb / 1024;
 
     return `${mb.toFixed(2)} MB`;
-
   };
 
 
-  // ==========================================================
-  // RENDER
-  // ==========================================================
+  /* =========================================================
+     RENDER
+  ========================================================= */
 
   return (
-
     <div className="min-h-screen bg-slate-50 text-slate-900">
 
-
-      {/* ======================================================
+      {/* =====================================================
           HEADER
-      ====================================================== */}
+      ===================================================== */}
 
       <header className="bg-white border-b border-slate-200">
 
         <div className="max-w-6xl mx-auto px-6 py-5">
 
           <div className="flex items-center justify-between">
-
 
             {/* LOGO */}
 
@@ -377,9 +430,7 @@ function App() {
               />
 
               <span className="font-semibold">
-
                 Bienvenido, Usuario
-
               </span>
 
             </div>
@@ -391,24 +442,25 @@ function App() {
       </header>
 
 
-
-      {/* ======================================================
+      {/* =====================================================
           CONTENIDO
-      ====================================================== */}
+      ===================================================== */}
 
       <main className="max-w-6xl mx-auto px-6 py-8">
 
 
-        {/* ====================================================
+        {/* ===================================================
             COMO USAR
-        ==================================================== */}
+        =================================================== */}
 
         <div className="mb-6">
 
           <button
             type="button"
             onClick={() =>
-              setShowHelp(!showHelp)
+              setShowHelp(
+                !showHelp
+              )
             }
             className="
               w-full
@@ -432,14 +484,11 @@ function App() {
                 className="w-6 h-6 text-blue-700"
               />
 
-              <span className="font-semibold text-slate-800">
-
+              <span className="font-semibold">
                 ¿Cómo usar esta aplicación?
-
               </span>
 
             </div>
-
 
             <ChevronDown
               className={`
@@ -447,14 +496,16 @@ function App() {
                 h-5
                 text-blue-700
                 transition-transform
-                ${showHelp ? "rotate-180" : ""}
+                ${
+                  showHelp
+                    ? "rotate-180"
+                    : ""
+                }
               `}
             />
 
           </button>
 
-
-          {/* CONTENIDO AYUDA */}
 
           {showHelp && (
 
@@ -472,31 +523,23 @@ function App() {
             >
 
               <p className="mb-2">
-
-                <strong>1.</strong> Carga el archivo Excel
-                que deseas procesar.
-
+                <strong>1.</strong>{" "}
+                Carga el archivo Excel.
               </p>
 
               <p className="mb-2">
-
-                <strong>2.</strong> La aplicación detectará
-                las celdas combinadas del archivo.
-
+                <strong>2.</strong>{" "}
+                La aplicación detectará las celdas combinadas.
               </p>
 
               <p className="mb-2">
-
-                <strong>3.</strong> Presiona
-                <strong> "Procesar y descombinar Excel"</strong>.
-
+                <strong>3.</strong>{" "}
+                Presiona "Procesar y descombinar Excel".
               </p>
 
               <p>
-
-                <strong>4.</strong> Revisa la vista previa
-                y descarga el Excel corregido.
-
+                <strong>4.</strong>{" "}
+                Revisa la vista previa y descarga el Excel corregido.
               </p>
 
             </div>
@@ -506,34 +549,28 @@ function App() {
         </div>
 
 
-
-        {/* ====================================================
+        {/* ===================================================
             TITULO
-        ==================================================== */}
+        =================================================== */}
 
         <div className="text-center mb-8">
 
           <h2 className="text-3xl md:text-4xl font-bold">
-
             Automatizador de Excel GTN
-
           </h2>
 
           <p className="mt-3 text-slate-500 max-w-2xl mx-auto">
-
             Carga tus archivos de Costos y Provisiones,
             Consolidado o Columnarios para descombinar
             automáticamente las celdas.
-
           </p>
 
         </div>
 
 
-
-        {/* ====================================================
-            CARD PRINCIPAL
-        ==================================================== */}
+        {/* ===================================================
+            CARD
+        =================================================== */}
 
         <div
           className="
@@ -546,15 +583,13 @@ function App() {
           "
         >
 
-
-          {/* ==================================================
-              ESTADO INICIAL
-          ================================================== */}
+          {/* =================================================
+              INICIAL
+          ================================================= */}
 
           {status === "idle" && (
 
             <div className="p-8">
-
 
               <div className="flex items-center gap-3 mb-5">
 
@@ -563,16 +598,11 @@ function App() {
                 />
 
                 <h3 className="text-lg font-semibold">
-
                   Archivo Excel
-
                 </h3>
 
               </div>
 
-
-
-              {/* DROPZONE */}
 
               <label
                 onDragOver={handleDragOver}
@@ -590,7 +620,6 @@ function App() {
                   border-dashed
                   cursor-pointer
                   transition-all
-
                   ${
                     isDragging
                       ? "border-blue-600 bg-blue-50"
@@ -601,7 +630,6 @@ function App() {
 
                 <div className="flex flex-col items-center text-center">
 
-
                   <div
                     className={`
                       w-16
@@ -611,7 +639,6 @@ function App() {
                       items-center
                       justify-center
                       mb-5
-
                       ${
                         isDragging
                           ? "bg-blue-600 text-white"
@@ -624,7 +651,6 @@ function App() {
 
                   </div>
 
-
                   <p className="text-lg font-semibold">
 
                     {isDragging
@@ -634,13 +660,9 @@ function App() {
 
                   </p>
 
-
                   <p className="text-sm text-slate-500 mt-2">
-
                     o haz clic para seleccionarlo
-
                   </p>
-
 
                   <span
                     className="
@@ -655,13 +677,10 @@ function App() {
                       text-slate-500
                     "
                   >
-
                     Formatos aceptados: .xlsx, .xls
-
                   </span>
 
                 </div>
-
 
                 <input
                   type="file"
@@ -677,10 +696,9 @@ function App() {
           )}
 
 
-
-          {/* ==================================================
+          {/* =================================================
               ANALIZANDO
-          ================================================== */}
+          ================================================= */}
 
           {status === "analyzing" && (
 
@@ -691,15 +709,11 @@ function App() {
               />
 
               <h3 className="text-xl font-bold mt-5">
-
                 Analizando archivo...
-
               </h3>
 
               <p className="text-sm text-slate-500 mt-2">
-
                 Revisando hojas y celdas combinadas.
-
               </p>
 
             </div>
@@ -707,233 +721,203 @@ function App() {
           )}
 
 
+          {/* =================================================
+              LISTO
+          ================================================= */}
 
-          {/* ==================================================
-              ARCHIVO LISTO
-          ================================================== */}
+          {status === "ready" &&
+            fileInfo && (
 
-          {status === "ready" && fileInfo && (
+              <div className="p-8">
 
-            <div className="p-8">
+                <div className="flex items-start justify-between mb-6">
+
+                  <div>
+
+                    <p className="text-sm text-blue-600 font-semibold">
+                      Archivo detectado
+                    </p>
+
+                    <h3 className="text-xl font-bold mt-1 break-all">
+                      {file?.name}
+                    </h3>
+
+                    <p className="text-sm text-slate-500 mt-1">
+                      {formatFileSize(file?.size)}
+                    </p>
+
+                  </div>
+
+                  <button
+                    onClick={resetAll}
+                    className="
+                      p-2
+                      rounded-lg
+                      hover:bg-slate-100
+                      text-slate-500
+                    "
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+
+                </div>
 
 
-              {/* ARCHIVO */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
 
-              <div className="flex items-start justify-between mb-6">
+                  <StatCard
+                    label="Tamaño"
+                    value={formatFileSize(file?.size)}
+                  />
 
-                <div>
+                  <StatCard
+                    label="Hojas"
+                    value={fileInfo.sheetNames.length}
+                  />
 
-                  <p className="text-sm text-blue-600 font-semibold">
+                  <StatCard
+                    label="Celdas combinadas"
+                    value={fileInfo.mergesCount}
+                  />
 
-                    Archivo detectado
+                </div>
 
-                  </p>
 
-                  <h3 className="text-xl font-bold mt-1 break-all">
+                <div
+                  className="
+                    bg-slate-50
+                    border
+                    border-slate-200
+                    rounded-xl
+                    p-5
+                    mb-6
+                  "
+                >
 
-                    {file?.name}
+                  <div className="flex items-center gap-2 mb-3">
 
-                  </h3>
+                    <Layers
+                      className="w-5 h-5 text-blue-700"
+                    />
 
-                  <p className="text-sm text-slate-500 mt-1">
+                    <h4 className="font-semibold">
+                      Hojas detectadas
+                    </h4>
 
-                    {formatFileSize(file?.size)}
+                  </div>
 
-                  </p>
+
+                  <div className="flex flex-wrap gap-2">
+
+                    {fileInfo.sheetNames.map(
+                      (sheetName) => (
+
+                        <span
+                          key={sheetName}
+                          className="
+                            px-3
+                            py-1.5
+                            bg-white
+                            border
+                            border-slate-200
+                            rounded-lg
+                            text-sm
+                          "
+                        >
+                          {sheetName}
+                        </span>
+
+                      )
+                    )}
+
+                  </div>
+
+                </div>
+
+
+                <div
+                  className="
+                    bg-blue-50
+                    border
+                    border-blue-100
+                    rounded-xl
+                    p-5
+                    mb-6
+                  "
+                >
+
+                  <div className="flex gap-3">
+
+                    <Info
+                      className="
+                        w-5
+                        h-5
+                        text-blue-600
+                        flex-shrink-0
+                      "
+                    />
+
+                    <p
+                      className="
+                        text-sm
+                        text-blue-900
+                        leading-6
+                      "
+                    >
+
+                      <strong>
+                        ¿Qué hará la aplicación?
+                      </strong>
+
+                      <br />
+
+                      El archivo será procesado
+                      manteniendo su estructura original.
+                      Las celdas combinadas serán
+                      descombinadas y el valor de la
+                      celda principal será colocado en
+                      las celdas correspondientes.
+
+                    </p>
+
+                  </div>
 
                 </div>
 
 
                 <button
-                  onClick={resetAll}
+                  onClick={handleProcess}
                   className="
-                    p-2
-                    rounded-lg
-                    hover:bg-slate-100
-                    text-slate-500
+                    w-full
+                    flex
+                    items-center
+                    justify-center
+                    gap-3
+                    bg-blue-700
+                    hover:bg-blue-800
+                    text-white
+                    font-semibold
+                    py-4
+                    px-6
+                    rounded-xl
+                    transition-colors
                   "
                 >
 
-                  <X className="w-5 h-5" />
+                  Procesar y descombinar Excel
+
+                  <ArrowRight className="w-5 h-5" />
 
                 </button>
 
               </div>
 
+            )}
 
 
-              {/* ESTADÍSTICAS */}
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-
-
-                <StatCard
-                  label="Tamaño"
-                  value={formatFileSize(file?.size)}
-                />
-
-
-                <StatCard
-                  label="Hojas"
-                  value={fileInfo.sheetNames.length}
-                />
-
-
-                <StatCard
-                  label="Celdas combinadas"
-                  value={fileInfo.mergesCount}
-                />
-
-              </div>
-
-
-
-              {/* HOJAS */}
-
-              <div
-                className="
-                  bg-slate-50
-                  border
-                  border-slate-200
-                  rounded-xl
-                  p-5
-                  mb-6
-                "
-              >
-
-                <div className="flex items-center gap-2 mb-3">
-
-                  <Layers
-                    className="w-5 h-5 text-blue-700"
-                  />
-
-                  <h4 className="font-semibold">
-
-                    Hojas detectadas
-
-                  </h4>
-
-                </div>
-
-
-                <div className="flex flex-wrap gap-2">
-
-                  {fileInfo.sheetNames.map(
-                    (sheetName) => (
-
-                      <span
-                        key={sheetName}
-                        className="
-                          px-3
-                          py-1.5
-                          bg-white
-                          border
-                          border-slate-200
-                          rounded-lg
-                          text-sm
-                        "
-                      >
-
-                        {sheetName}
-
-                      </span>
-
-                    )
-                  )}
-
-                </div>
-
-              </div>
-
-
-
-              {/* EXPLICACIÓN */}
-
-              <div
-                className="
-                  bg-blue-50
-                  border
-                  border-blue-100
-                  rounded-xl
-                  p-5
-                  mb-6
-                "
-              >
-
-                <div className="flex gap-3">
-
-                  <Info
-                    className="
-                      w-5
-                      h-5
-                      text-blue-600
-                      flex-shrink-0
-                    "
-                  />
-
-                  <p
-                    className="
-                      text-sm
-                      text-blue-900
-                      leading-6
-                    "
-                  >
-
-                    <strong>
-                      ¿Qué hará la aplicación?
-                    </strong>
-
-                    <br />
-
-                    Cada rango combinado será
-                    descombinado y el valor original
-                    será repetido en todas las celdas
-                    que pertenecían al rango.
-
-                  </p>
-
-                </div>
-
-              </div>
-
-
-
-              {/* BOTÓN */}
-
-              <button
-                onClick={handleProcess}
-                className="
-                  w-full
-                  flex
-                  items-center
-                  justify-center
-                  gap-3
-                  bg-blue-700
-                  hover:bg-blue-800
-                  text-white
-                  font-semibold
-                  py-4
-                  px-6
-                  rounded-xl
-                  transition-colors
-                "
-              >
-
-                Procesar y descombinar Excel
-
-                <ArrowRight className="w-5 h-5" />
-
-              </button>
-
-            </div>
-
-          )}
-
-
-
-          {/* ==================================================
+          {/* =================================================
               PROCESANDO
-          ================================================== */}
+          ================================================= */}
 
           {status === "processing" && (
 
@@ -944,15 +928,11 @@ function App() {
               />
 
               <h3 className="text-xl font-bold mt-5">
-
                 Descombinando celdas...
-
               </h3>
 
               <p className="text-sm text-slate-500 mt-2">
-
                 Procesando todas las hojas del archivo.
-
               </p>
 
             </div>
@@ -960,17 +940,13 @@ function App() {
           )}
 
 
-
-          {/* ==================================================
+          {/* =================================================
               ÉXITO
-          ================================================== */}
+          ================================================= */}
 
           {status === "success" && (
 
             <div className="p-8">
-
-
-              {/* MENSAJE */}
 
               <div className="text-center">
 
@@ -993,27 +969,19 @@ function App() {
 
                 </div>
 
-
                 <h3 className="text-2xl font-bold mt-6">
-
                   ¡Archivo procesado correctamente!
-
                 </h3>
 
-
                 <p className="text-slate-500 mt-2 max-w-xl mx-auto">
-
                   Las celdas combinadas fueron
-                  descombinadas y sus valores fueron
-                  repetidos en las celdas correspondientes.
-
+                  descombinadas. El archivo conserva
+                  la estructura original tanto como
+                  sea posible.
                 </p>
 
               </div>
 
-
-
-              {/* RESUMEN */}
 
               <div
                 className="
@@ -1048,11 +1016,9 @@ function App() {
                   </span>
 
                   <span className="font-bold text-blue-700">
-
-                    {processedWb?.__gtnProcessedMerges ??
+                    {processedZip?.__gtnProcessedMerges ??
                       fileInfo?.mergesCount ??
                       0}
-
                   </span>
 
                 </div>
@@ -1060,17 +1026,17 @@ function App() {
               </div>
 
 
-
               {/* VISTA PREVIA */}
 
               <div className="mt-8">
 
                 <PreviewTable
-                  workbook={processedWb}
+                  workbook={
+                    previewWorkbook
+                  }
                 />
 
               </div>
-
 
 
               {/* BOTONES */}
@@ -1141,10 +1107,9 @@ function App() {
           )}
 
 
-
-          {/* ==================================================
+          {/* =================================================
               ERROR
-          ================================================== */}
+          ================================================= */}
 
           {status === "error" && (
 
@@ -1169,13 +1134,9 @@ function App() {
 
               </div>
 
-
               <h3 className="text-xl font-bold mt-5">
-
                 Ocurrió un error
-
               </h3>
-
 
               <p
                 className="
@@ -1186,11 +1147,8 @@ function App() {
                   mx-auto
                 "
               >
-
                 {errorMessage}
-
               </p>
-
 
               <button
                 onClick={resetAll}
@@ -1205,9 +1163,7 @@ function App() {
                   font-semibold
                 "
               >
-
                 Intentar nuevamente
-
               </button>
 
             </div>
@@ -1217,15 +1173,12 @@ function App() {
         </div>
 
 
-
         {/* FOOTER */}
 
         <div className="text-center mt-8">
 
           <p className="text-xs text-slate-400">
-
             Solutions & Payroll • Automatizador GTN
-
           </p>
 
         </div>
@@ -1233,23 +1186,19 @@ function App() {
       </main>
 
     </div>
-
   );
 }
 
 
-
-/* ============================================================
+/* =========================================================
    STAT CARD
-============================================================ */
+========================================================= */
 
 function StatCard({
   label,
   value,
 }) {
-
   return (
-
     <div
       className="
         bg-slate-50
@@ -1261,11 +1210,8 @@ function StatCard({
     >
 
       <p className="text-xs text-slate-500">
-
         {label}
-
       </p>
-
 
       <p
         className="
@@ -1275,59 +1221,43 @@ function StatCard({
           mt-1
         "
       >
-
         {value}
-
       </p>
 
     </div>
-
   );
-
 }
 
 
-
-/* ============================================================
+/* =========================================================
    VISTA PREVIA
-============================================================ */
+========================================================= */
 
 function PreviewTable({
   workbook,
 }) {
-
-  const [selectedSheet, setSelectedSheet] = useState(
-    workbook?.SheetNames?.[0] || ""
-  );
-
+  const [selectedSheet, setSelectedSheet] =
+    useState(
+      workbook?.SheetNames?.[0] || ""
+    );
 
   if (
     !workbook ||
     !workbook.SheetNames ||
     workbook.SheetNames.length === 0
   ) {
-
     return null;
-
   }
-
 
   const sheetName =
     selectedSheet ||
     workbook.SheetNames[0];
 
-
   const sheet =
     workbook.Sheets[sheetName];
 
-
-  if (
-    !sheet ||
-    !sheet["!ref"]
-  ) {
-
+  if (!sheet || !sheet["!ref"]) {
     return (
-
       <div
         className="
           border
@@ -1338,21 +1268,15 @@ function PreviewTable({
           text-slate-500
         "
       >
-
         Esta hoja no contiene datos para mostrar.
-
       </div>
-
     );
-
   }
-
 
   const range =
     XLSX.utils.decode_range(
       sheet["!ref"]
     );
-
 
   const maxRows =
     Math.min(
@@ -1360,78 +1284,56 @@ function PreviewTable({
       19
     );
 
-
   const maxCols =
     range.e.c;
 
-
   const rows = [];
-
 
   for (
     let row = 0;
     row <= maxRows;
     row++
   ) {
-
     const currentRow = [];
-
 
     for (
       let col = 0;
       col <= maxCols;
       col++
     ) {
-
       const address =
         XLSX.utils.encode_cell({
           r: row,
           c: col,
         });
 
-
       const cell =
         sheet[address];
 
-
       let value = "";
 
-
       if (cell) {
-
         if (
           cell.w !== undefined &&
           cell.w !== null
         ) {
-
           value = cell.w;
-
         } else if (
           cell.v !== undefined &&
           cell.v !== null
         ) {
-
           value = cell.v;
-
         }
-
       }
 
-
       currentRow.push(value);
-
     }
 
-
     rows.push(currentRow);
-
   }
 
-
   return (
-
     <div className="w-full">
-
 
       {/* ENCABEZADO */}
 
@@ -1469,21 +1371,15 @@ function PreviewTable({
 
             </div>
 
-
             <h3 className="text-xl font-bold">
-
               Vista previa
-
             </h3>
 
           </div>
 
-
           <p className="text-sm text-slate-500 mt-2">
-
             Revisa cómo quedaron los datos después
             de descombinar las celdas.
-
           </p>
 
         </div>
@@ -1494,11 +1390,8 @@ function PreviewTable({
         <div className="flex items-center gap-2">
 
           <span className="text-sm text-slate-500">
-
             Hoja:
-
           </span>
-
 
           <select
             value={sheetName}
@@ -1525,16 +1418,12 @@ function PreviewTable({
 
             {workbook.SheetNames.map(
               (name) => (
-
                 <option
                   key={name}
                   value={name}
                 >
-
                   {name}
-
                 </option>
-
               )
             )}
 
@@ -1543,7 +1432,6 @@ function PreviewTable({
         </div>
 
       </div>
-
 
 
       {/* TABLA */}
@@ -1577,18 +1465,13 @@ function PreviewTable({
             <div className="w-3 h-3 rounded-full bg-green-500"></div>
 
             <span className="text-sm font-semibold">
-
               {sheetName}
-
             </span>
 
           </div>
 
-
           <span className="text-xs text-slate-500">
-
             Vista previa del archivo procesado
-
           </span>
 
         </div>
@@ -1635,11 +1518,8 @@ function PreviewTable({
                     text-slate-500
                   "
                 >
-
                   #
-
                 </th>
-
 
                 {rows[0]?.map(
                   (_, colIndex) => {
@@ -1649,9 +1529,7 @@ function PreviewTable({
                         colIndex
                       );
 
-
                     return (
-
                       <th
                         key={colIndex}
                         className="
@@ -1681,26 +1559,20 @@ function PreviewTable({
                               mb-1
                             "
                           >
-
                             {columnName}
-
                           </span>
 
-
                           <span className="truncate">
-
                             {String(
-                              rows[0][colIndex] || ""
+                              rows[0][colIndex] ||
+                              ""
                             )}
-
                           </span>
 
                         </div>
 
                       </th>
-
                     );
-
                   }
                 )}
 
@@ -1719,9 +1591,7 @@ function PreviewTable({
                     const realRowNumber =
                       rowIndex + 2;
 
-
                     return (
-
                       <tr
                         key={rowIndex}
                         className="hover:bg-blue-50"
@@ -1743,18 +1613,14 @@ function PreviewTable({
                             text-slate-400
                           "
                         >
-
                           {realRowNumber}
-
                         </td>
-
 
                         {row.map(
                           (
                             value,
                             colIndex
                           ) => (
-
                             <td
                               key={colIndex}
                               className="
@@ -1771,18 +1637,13 @@ function PreviewTable({
                               "
                               title={String(value)}
                             >
-
                               {String(value)}
-
                             </td>
-
                           )
                         )}
 
                       </tr>
-
                     );
-
                   }
                 )}
 
@@ -1810,17 +1671,12 @@ function PreviewTable({
         >
 
           <span className="text-xs text-slate-500">
-
             Mostrando las primeras{" "}
             {rows.length} filas
-
           </span>
 
-
           <span className="text-xs text-slate-500">
-
             {maxCols + 1} columnas disponibles
-
           </span>
 
         </div>
@@ -1854,23 +1710,17 @@ function PreviewTable({
           "
         />
 
-
         <div>
 
           <p className="text-sm font-semibold text-blue-900">
-
             Archivo listo para descargar
-
           </p>
 
-
           <p className="text-xs text-blue-700 mt-1">
-
             Las celdas combinadas fueron
             descombinadas. Puedes desplazarte
             horizontalmente para revisar las demás
             columnas.
-
           </p>
 
         </div>
@@ -1878,9 +1728,7 @@ function PreviewTable({
       </div>
 
     </div>
-
   );
-
 }
 
 
