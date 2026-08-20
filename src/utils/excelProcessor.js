@@ -2,102 +2,61 @@ import JSZip from "jszip";
 
 /*
 ==========================================================
-CONFIGURACIÓN
-==========================================================
-*/
-
-// Todas las columnas tendrán este ancho
-const COLUMN_WIDTH = 18;
-
-
-/*
-==========================================================
 UTILIDADES
 ==========================================================
 */
 
-function xmlEscape(value) {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
-
+const COLUMN_WIDTH = 24;
 
 /*
 ==========================================================
-OBTENER INFORMACIÓN DEL EXCEL
+ANÁLISIS PREVIO DEL ARCHIVO
 ==========================================================
 */
 
 export const analyzeGTNFile = async (file) => {
   const arrayBuffer = await file.arrayBuffer();
-
   const zip = await JSZip.loadAsync(arrayBuffer);
 
-  const sheetFiles = Object.keys(zip.files).filter(
-    (name) =>
-      /^xl\/worksheets\/sheet\d+\.xml$/i.test(name)
+  const sheetFiles = Object.keys(zip.files).filter((name) =>
+    /^xl\/worksheets\/sheet\d+\.xml$/i.test(name)
   );
 
   let totalMerges = 0;
-
   const sheetsInfo = [];
 
   for (let i = 0; i < sheetFiles.length; i++) {
     const fileName = sheetFiles[i];
 
-    const xml = await zip.files[fileName].async(
-      "text"
-    );
+    const xmlText = await zip.files[fileName].async("text");
 
-    const mergeMatches =
-      xml.match(
-        /<mergeCell\b[^>]*ref="[^"]+"[^>]*\/?>/gi
-      ) || [];
+    const parser = new DOMParser();
 
-    totalMerges += mergeMatches.length;
+    const xmlDoc = parser.parseFromString(xmlText, "application/xml");
+
+    const mergeCells = xmlDoc.getElementsByTagName("mergeCell");
+
+    totalMerges += mergeCells.length;
 
     sheetsInfo.push({
       name: `Hoja ${i + 1}`,
       file: fileName,
-      merges: mergeMatches.length,
+      merges: mergeCells.length,
     });
   }
 
   return {
     zip,
     sheetFiles,
-
-    sheetNames: sheetsInfo.map(
-      (sheet) => sheet.name
-    ),
-
+    sheetNames: sheetsInfo.map((s) => s.name),
     sheetsInfo,
-
     mergesCount: totalMerges,
   };
 };
 
-
 /*
 ==========================================================
-PROCESAR EXCEL CON JSZIP
-==========================================================
-
-Esta función:
-
-1. Abre el XLSX como ZIP.
-2. Busca todas las hojas.
-3. Detecta los mergeCell.
-4. Obtiene el valor de la celda principal.
-5. Crea las celdas faltantes.
-6. Copia el estilo de la celda principal.
-7. Ordena las nuevas celdas.
-8. Elimina las combinaciones.
-9. Iguala el ancho de todas las columnas.
+PROCESAMIENTO DEL EXCEL
 ==========================================================
 */
 
@@ -106,312 +65,131 @@ export const processExcelWithJSZip = async (file) => {
 
   const zip = await JSZip.loadAsync(arrayBuffer);
 
-  const sheetFiles = Object.keys(zip.files).filter(
-    (name) =>
-      /^xl\/worksheets\/sheet\d+\.xml$/i.test(name)
+  const sheetFiles = Object.keys(zip.files).filter((name) =>
+    /^xl\/worksheets\/sheet\d+\.xml$/i.test(name)
   );
 
   let totalProcessed = 0;
 
   for (const sheetFile of sheetFiles) {
-    let xml = await zip.files[sheetFile].async(
-      "text"
-    );
+    const xmlText = await zip.files[sheetFile].async("text");
 
+    const parser = new DOMParser();
+
+    const xmlDoc = parser.parseFromString(xmlText, "application/xml");
 
     /*
-    ------------------------------------------------------
-    BUSCAR BLOQUE DE MERGES
-    ------------------------------------------------------
+    ========================================================
+    DESCOMBINAR CELDAS
+    ========================================================
     */
 
-    const mergeBlockRegex =
-      /<mergeCells\b[^>]*>([\s\S]*?)<\/mergeCells>/i;
+    const mergeCellsNode = xmlDoc.getElementsByTagName("mergeCells")[0];
 
-    const mergeBlockMatch =
-      xml.match(mergeBlockRegex);
-
-    if (!mergeBlockMatch) {
-
-      /*
-      Aunque la hoja no tenga merges,
-      también igualamos el ancho de las columnas.
-      */
-
-      xml = normalizeColumnWidths(
-        xml,
-        COLUMN_WIDTH
+    if (mergeCellsNode) {
+      const mergeCells = Array.from(
+        mergeCellsNode.getElementsByTagName("mergeCell")
       );
 
-      zip.file(
-        sheetFile,
-        xml
-      );
+      for (const mergeCell of mergeCells) {
+        const ref = mergeCell.getAttribute("ref");
 
-      continue;
-    }
+        if (!ref) continue;
 
+        const parts = ref.split(":");
 
-    const mergeBlock =
-      mergeBlockMatch[1];
+        if (parts.length !== 2) {
+          continue;
+        }
 
+        const start = decodeCell(parts[0]);
 
-    /*
-    ------------------------------------------------------
-    OBTENER MERGES
-    ------------------------------------------------------
-    */
+        const end = decodeCell(parts[1]);
 
-    const mergeRegex =
-      /<mergeCell\b[^>]*ref="([^"]+)"[^>]*\/?>/gi;
+        const sourceCell = findOrCreateCell(xmlDoc, start.row, start.col);
 
-    const merges = [];
+        if (!sourceCell) {
+          continue;
+        }
 
-    let match;
+        const isVerticalMerge = start.col === end.col;
 
-    while (
-      (match = mergeRegex.exec(mergeBlock)) !== null
-    ) {
-      merges.push(match[1]);
-    }
+        for (let r = start.row; r <= end.row; r++) {
+          for (let c = start.col; c <= end.col; c++) {
+            if (r === start.row && c === start.col) {
+              continue;
+            }
 
+            const targetCell = findOrCreateCell(xmlDoc, r, c);
 
-    /*
-    ------------------------------------------------------
-    PROCESAR CADA MERGE
-    ------------------------------------------------------
-    */
+            if (isVerticalMerge) {
+              copyCellContent(sourceCell, targetCell);
+            } else {
+              targetCell.textContent = "";
+              targetCell.removeAttribute("t");
+            }
 
-    for (const mergeRef of merges) {
-
-      const parts =
-        mergeRef.split(":");
-
-      if (parts.length !== 2) {
-        continue;
-      }
-
-      const startCell =
-        parts[0];
-
-      const endCell =
-        parts[1];
-
-      const start =
-        decodeCell(startCell);
-
-      const end =
-        decodeCell(endCell);
-
-
-      /*
-      ----------------------------------------------------
-      OBTENER CELDA PRINCIPAL
-      ----------------------------------------------------
-      */
-
-      const sourceRegex =
-        createCellRegex(
-          startCell
-        );
-
-      const sourceMatch =
-        xml.match(sourceRegex);
-
-      if (!sourceMatch) {
-        continue;
-      }
-
-      const sourceCell =
-        sourceMatch[0];
-
-
-      /*
-      ----------------------------------------------------
-      OBTENER VALOR
-      ----------------------------------------------------
-      */
-
-      const sourceValue =
-        extractCellValue(
-          sourceCell
-        );
-
-
-      /*
-      ----------------------------------------------------
-      OBTENER ESTILO
-      ----------------------------------------------------
-      */
-
-      const style =
-        extractAttribute(
-          sourceCell,
-          "s"
-        );
-
-
-      /*
-      ----------------------------------------------------
-      CREAR TODAS LAS CELDAS
-      ----------------------------------------------------
-      */
-
-      for (
-        let row = start.row;
-        row <= end.row;
-        row++
-      ) {
-
-        for (
-          let col = start.col;
-          col <= end.col;
-          col++
-        ) {
-
-          const address =
-            encodeCell({
-              row,
-              col,
-            });
-
-
-          /*
-          La celda principal ya existe.
-          */
-
-          if (
-            row === start.row &&
-            col === start.col
-          ) {
-            continue;
-          }
-
-
-          /*
-          ------------------------------------------------
-          VERIFICAR SI EXISTE
-          ------------------------------------------------
-          */
-
-          const cellRegex =
-            createCellRegex(
-              address
-            );
-
-          const existingCell =
-            xml.match(
-              cellRegex
-            );
-
-
-          /*
-          ------------------------------------------------
-          CREAR NUEVA CELDA
-          ------------------------------------------------
-          */
-
-          const newCell =
-            createCellXML({
-              address,
-              style,
-              value: sourceValue,
-            });
-
-
-          /*
-          ------------------------------------------------
-          SI EXISTE, REEMPLAZAR
-          ------------------------------------------------
-          */
-
-          if (existingCell) {
-
-            xml =
-              xml.replace(
-                cellRegex,
-                newCell
-              );
-
-          } else {
-
-            /*
-            ----------------------------------------------
-            SI NO EXISTE, INSERTAR ORDENADA
-            ----------------------------------------------
-            */
-
-            xml =
-              insertCellIntoRow(
-                xml,
-                row,
-                newCell
-              );
+            if (sourceCell.hasAttribute("s")) {
+              targetCell.setAttribute("s", sourceCell.getAttribute("s"));
+            }
           }
         }
+
+        totalProcessed++;
       }
 
-      totalProcessed++;
+      mergeCellsNode.parentNode.removeChild(mergeCellsNode);
     }
 
-
     /*
-    ------------------------------------------------------
-    ELIMINAR TODOS LOS MERGES
-    ------------------------------------------------------
+    ========================================================
+    LIMPIAR COLUMNAS VACÍAS
+    ========================================================
     */
 
-    xml =
-      xml.replace(
-        mergeBlockRegex,
-        ""
-      );
-
+    cleanEmptyDataColumns(xmlDoc);
 
     /*
-    ------------------------------------------------------
-    IGUALAR ANCHO DE TODAS LAS COLUMNAS
-    ------------------------------------------------------
-
-    Aquí está el cambio nuevo.
-
-    Todas las columnas utilizadas en la hoja
-    tendrán un ancho de 18.
-    ------------------------------------------------------
+    ========================================================
+    COMPACTAR PARTE SUPERIOR
+    ========================================================
     */
 
-    xml =
-      normalizeColumnWidths(
-        xml,
-        COLUMN_WIDTH
-      );
-
+    adjustHeaderRowsHeight(xmlDoc);
 
     /*
-    ------------------------------------------------------
-    GUARDAR HOJA MODIFICADA
-    ------------------------------------------------------
+    ========================================================
+    AJUSTAR ANCHO DE COLUMNAS
+    ========================================================
     */
 
-    zip.file(
-      sheetFile,
-      xml
-    );
+    applyColumnWidths(xmlDoc, COLUMN_WIDTH);
+
+    /*
+    ========================================================
+    GUARDAR XML
+    ========================================================
+    */
+
+    const serializer = new XMLSerializer();
+
+    const newXmlText = serializer.serializeToString(xmlDoc);
+
+    zip.file(sheetFile, newXmlText);
   }
 
-
   /*
-  --------------------------------------------------------
-  GUARDAR INFORMACIÓN
-  --------------------------------------------------------
+  ==========================================================
+  AJUSTAR IMÁGENES
+  ==========================================================
   */
 
-  zip.__gtnProcessedMerges =
-    totalProcessed;
+  await adjustDrawings(zip);
+
+  zip.__gtnProcessedMerges = totalProcessed;
 
   return zip;
 };
-
 
 /*
 ==========================================================
@@ -419,121 +197,390 @@ DESCARGAR EXCEL
 ==========================================================
 */
 
-export const downloadProcessedExcel = async (
-  zip,
-  originalFileName
-) => {
-
+export const downloadProcessedExcel = async (zip, originalFileName) => {
   if (!zip) {
-    throw new Error(
-      "No existe un archivo procesado."
-    );
+    throw new Error("No existe un archivo procesado.");
   }
 
-  const baseName =
-    originalFileName.replace(
-      /\.[^/.]+$/,
-      ""
-    );
+  const baseName = originalFileName.replace(/\.[^/.]+$/, "");
 
-  const newFileName =
-    `${baseName}_Descombinado.xlsx`;
+  const newFileName = `${baseName}_Descombinado.xlsx`;
 
-  const blob =
-    await zip.generateAsync({
-      type: "blob",
-      compression: "DEFLATE",
-      compressionOptions: {
-        level: 6,
-      },
-    });
+  const blob = await zip.generateAsync({
+    type: "blob",
+    compression: "DEFLATE",
+    compressionOptions: {
+      level: 6,
+    },
+  });
 
-  const url =
-    window.URL.createObjectURL(
-      blob
-    );
+  const url = window.URL.createObjectURL(blob);
 
-  const link =
-    document.createElement(
-      "a"
-    );
+  const link = document.createElement("a");
 
   link.href = url;
+  link.download = newFileName;
 
-  link.download =
-    newFileName;
-
-  document.body.appendChild(
-    link
-  );
+  document.body.appendChild(link);
 
   link.click();
 
-  document.body.removeChild(
-    link
-  );
+  document.body.removeChild(link);
 
-  window.URL.revokeObjectURL(
-    url
-  );
+  window.URL.revokeObjectURL(url);
 };
-
 
 /*
 ==========================================================
-CONVERTIR A/B/C -> NÚMERO
+AJUSTAR IMÁGENES
+==========================================================
+*/
+
+async function adjustDrawings(zip) {
+  const drawingFiles = Object.keys(zip.files).filter((name) =>
+    /^xl\/drawings\/drawing\d+\.xml$/i.test(name)
+  );
+
+  if (drawingFiles.length === 0) {
+    return;
+  }
+
+  const parser = new DOMParser();
+
+  const serializer = new XMLSerializer();
+
+  for (const drawingFile of drawingFiles) {
+    const xmlText = await zip.files[drawingFile].async("text");
+
+    const xmlDoc = parser.parseFromString(xmlText, "application/xml");
+
+    /*
+    ========================================================
+    BUSCAR ANCLAJES DE LAS IMÁGENES
+    ========================================================
+    */
+
+    const twoCellAnchors = Array.from(
+      xmlDoc.getElementsByTagName("xdr:twoCellAnchor")
+    );
+
+    for (const anchor of twoCellAnchors) {
+      const fromNode = anchor.getElementsByTagName("xdr:from")[0];
+
+      const toNode = anchor.getElementsByTagName("xdr:to")[0];
+
+      if (!fromNode || !toNode) {
+        continue;
+      }
+
+      /*
+      ------------------------------------------------------
+      ORIGEN
+      ------------------------------------------------------
+      */
+
+      const fromCol = fromNode.getElementsByTagName("xdr:col")[0];
+
+      const fromRow = fromNode.getElementsByTagName("xdr:row")[0];
+
+      if (fromCol) {
+        fromCol.textContent = "0";
+      }
+
+      if (fromRow) {
+        fromRow.textContent = "0";
+      }
+
+      /*
+      ------------------------------------------------------
+      DESTINO
+
+      La imagen termina en la fila 7.
+      ------------------------------------------------------
+      */
+
+      const toRow = toNode.getElementsByTagName("xdr:row")[0];
+
+      if (toRow) {
+        toRow.textContent = "6";
+      }
+
+      /*
+      ------------------------------------------------------
+      OFFSETS
+      ------------------------------------------------------
+      */
+
+      const fromColOff = fromNode.getElementsByTagName("xdr:colOff")[0];
+
+      const fromRowOff = fromNode.getElementsByTagName("xdr:rowOff")[0];
+
+      const toColOff = toNode.getElementsByTagName("xdr:colOff")[0];
+
+      const toRowOff = toNode.getElementsByTagName("xdr:rowOff")[0];
+
+      if (fromColOff) {
+        fromColOff.textContent = "0";
+      }
+
+      if (fromRowOff) {
+        fromRowOff.textContent = "0";
+      }
+
+      if (toColOff) {
+        toColOff.textContent = "0";
+      }
+
+      if (toRowOff) {
+        toRowOff.textContent = "0";
+      }
+    }
+
+    const newXmlText = serializer.serializeToString(xmlDoc);
+
+    zip.file(drawingFile, newXmlText);
+  }
+}
+
+/*
+==========================================================
+COPIAR CONTENIDO DE CELDA
+==========================================================
+*/
+
+function copyCellContent(sourceCell, targetCell) {
+  targetCell.textContent = "";
+
+  if (sourceCell.hasAttribute("t")) {
+    targetCell.setAttribute("t", sourceCell.getAttribute("t"));
+  } else {
+    targetCell.removeAttribute("t");
+  }
+
+  const childNodes = Array.from(sourceCell.childNodes);
+
+  for (const child of childNodes) {
+    targetCell.appendChild(child.cloneNode(true));
+  }
+}
+
+/*
+==========================================================
+AJUSTAR PARTE SUPERIOR (ALTURA CORREGIDA)
+==========================================================
+*/
+
+function adjustHeaderRowsHeight(xmlDoc) {
+  const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
+
+  if (!sheetData) {
+    return;
+  }
+
+  const rows = Array.from(sheetData.getElementsByTagName("row"));
+
+  for (const row of rows) {
+    const rowNum = parseInt(row.getAttribute("r"), 10);
+
+    /*
+    ========================================================
+    FILAS SUPERIORES
+    ========================================================
+    Se incrementa la altura a 20pt para dar suficiente margen 
+    al texto sin cortarlo.
+    */
+
+    if (rowNum <= 12) {
+      row.setAttribute("ht", "20");
+      row.setAttribute("customHeight", "1");
+    }
+
+    /*
+    ========================================================
+    FILA 10 / D10
+    ========================================================
+    Se da mayor altura (28pt) para evitar cortes si el texto
+    es más extenso o tiene saltos de línea.
+    */
+
+    if (rowNum === 10) {
+      row.setAttribute("ht", "28");
+      row.setAttribute("customHeight", "1");
+    }
+  }
+}
+
+/*
+==========================================================
+LIMPIAR COLUMNAS VACÍAS
+==========================================================
+*/
+
+function cleanEmptyDataColumns(xmlDoc) {
+  const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
+
+  if (!sheetData) {
+    return;
+  }
+
+  const rows = Array.from(sheetData.getElementsByTagName("row"));
+
+  if (rows.length === 0) {
+    return;
+  }
+
+  let tableHeaderRow = 1;
+
+  /*
+  --------------------------------------------------------
+  BUSCAR CABECERA DE TABLA
+  --------------------------------------------------------
+  */
+
+  for (const row of rows) {
+    const rowNum = parseInt(row.getAttribute("r"), 10);
+
+    const cells = Array.from(row.getElementsByTagName("c"));
+
+    const textContent = cells.map((c) => c.textContent || "").join(" ");
+
+    if (
+      /Codigo|Nombre|Empleado|NO OPERA|Concepto|Cédula|Cedula/i.test(
+        textContent
+      )
+    ) {
+      tableHeaderRow = rowNum;
+
+      break;
+    }
+  }
+
+  /*
+  --------------------------------------------------------
+  COLUMNAS ACTIVAS
+  --------------------------------------------------------
+  */
+
+  const activeCols = new Set([1, 2, 3]);
+
+  for (const row of rows) {
+    const rowNum = parseInt(row.getAttribute("r"), 10);
+
+    if (rowNum < tableHeaderRow) {
+      continue;
+    }
+
+    const cells = Array.from(row.getElementsByTagName("c"));
+
+    for (const cell of cells) {
+      const ref = cell.getAttribute("r");
+
+      if (!ref) {
+        continue;
+      }
+
+      const { col } = decodeCell(ref);
+
+      const hasContent = Array.from(cell.childNodes).some(
+        (node) => node.textContent && node.textContent.trim().length > 0
+      );
+
+      if (hasContent) {
+        activeCols.add(col);
+      }
+    }
+  }
+
+  if (activeCols.size === 0) {
+    return;
+  }
+
+  /*
+  --------------------------------------------------------
+  ORDENAR COLUMNAS
+  --------------------------------------------------------
+  */
+
+  const sortedCols = Array.from(activeCols).sort((a, b) => a - b);
+
+  const colMap = {};
+
+  sortedCols.forEach((oldCol, index) => {
+    colMap[oldCol] = index + 1;
+  });
+
+  /*
+  --------------------------------------------------------
+  REUBICAR CELDAS
+  --------------------------------------------------------
+  */
+
+  for (const row of rows) {
+    const rowNum = parseInt(row.getAttribute("r"), 10);
+
+    if (rowNum < tableHeaderRow) {
+      continue;
+    }
+
+    const cells = Array.from(row.getElementsByTagName("c"));
+
+    for (const cell of cells) {
+      const ref = cell.getAttribute("r");
+
+      if (!ref) {
+        continue;
+      }
+
+      const { col } = decodeCell(ref);
+
+      if (!activeCols.has(col)) {
+        row.removeChild(cell);
+      } else {
+        const newCol = colMap[col];
+
+        const newRef = `${numberToColumn(newCol)}${rowNum}`;
+
+        cell.setAttribute("r", newRef);
+      }
+    }
+  }
+}
+
+/*
+==========================================================
+COLUMNA → NÚMERO
 ==========================================================
 */
 
 function columnToNumber(column) {
-
   let result = 0;
 
-  for (
-    let i = 0;
-    i < column.length;
-    i++
-  ) {
-
-    result =
-      result * 26 +
-      column.charCodeAt(i) -
-      64;
+  for (let i = 0; i < column.length; i++) {
+    result = result * 26 + column.charCodeAt(i) - 64;
   }
 
   return result;
 }
 
-
 /*
 ==========================================================
-CONVERTIR NÚMERO -> A/B/C
+NÚMERO → COLUMNA
 ==========================================================
 */
 
 function numberToColumn(number) {
-
   let result = "";
 
   while (number > 0) {
+    const remainder = (number - 1) % 26;
 
-    const remainder =
-      (number - 1) % 26;
+    result = String.fromCharCode(65 + remainder) + result;
 
-    result =
-      String.fromCharCode(
-        65 + remainder
-      ) + result;
-
-    number =
-      Math.floor(
-        (number - 1) / 26
-      );
+    number = Math.floor((number - 1) / 26);
   }
 
   return result;
 }
-
 
 /*
 ==========================================================
@@ -542,518 +589,177 @@ DECODIFICAR CELDA
 */
 
 function decodeCell(address) {
-
-  const match =
-    address.match(
-      /^([A-Z]+)(\d+)$/i
-    );
+  const match = address.match(/^([A-Z]+)(\d+)$/i);
 
   if (!match) {
-
     return {
       row: 1,
       col: 1,
     };
   }
 
-  const column =
-    match[1].toUpperCase();
-
-  const row =
-    parseInt(
-      match[2],
-      10
-    );
-
   return {
-
-    row,
-
-    col:
-      columnToNumber(
-        column
-      ),
+    row: parseInt(match[2], 10),
+    col: columnToNumber(match[1].toUpperCase()),
   };
 }
 
-
 /*
 ==========================================================
-CODIFICAR CELDA
+BUSCAR O CREAR CELDA
 ==========================================================
 */
 
-function encodeCell({
-  row,
-  col,
-}) {
+function findOrCreateCell(xmlDoc, rowNum, colNum) {
+  const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
 
-  return (
-    numberToColumn(col) +
-    row
-  );
-}
-
-
-/*
-==========================================================
-CREAR REGEX DE CELDA
-==========================================================
-*/
-
-function createCellRegex(
-  address
-) {
-
-  return new RegExp(
-    `<c\\b[^>]*\\br=["']${address}["'][^>]*>[\\s\\S]*?<\\/c>|<c\\b[^>]*\\br=["']${address}["'][^>]*/>`,
-    "i"
-  );
-}
-
-
-/*
-==========================================================
-OBTENER ATRIBUTO
-==========================================================
-*/
-
-function extractAttribute(
-  xml,
-  attribute
-) {
-
-  const regex =
-    new RegExp(
-      `\\b${attribute}=["']([^"']+)["']`,
-      "i"
-    );
-
-  const match =
-    xml.match(regex);
-
-  return match
-    ? match[1]
-    : null;
-}
-
-
-/*
-==========================================================
-OBTENER VALOR DE CELDA
-==========================================================
-*/
-
-function extractCellValue(
-  cellXML
-) {
-
-  /*
-  --------------------------------------------------------
-  CELDA CON STRING INLINE
-  --------------------------------------------------------
-  */
-
-  const inlineMatch =
-    cellXML.match(
-      /<is>[\s\S]*?<t[^>]*>([\s\S]*?)<\/t>[\s\S]*?<\/is>/i
-    );
-
-  if (inlineMatch) {
-
-    return {
-      type: "inline",
-      value: inlineMatch[1],
-    };
+  if (!sheetData) {
+    return null;
   }
 
+  let rowNode = null;
+
+  const rows = sheetData.getElementsByTagName("row");
 
   /*
   --------------------------------------------------------
-  CELDA NORMAL
+  BUSCAR FILA
   --------------------------------------------------------
   */
 
-  const valueMatch =
-    cellXML.match(
-      /<v[^>]*>([\s\S]*?)<\/v>/i
-    );
-
-  if (valueMatch) {
-
-    return {
-      type: "value",
-      value: valueMatch[1],
-    };
-  }
-
-
-  /*
-  --------------------------------------------------------
-  CELDA VACÍA
-  --------------------------------------------------------
-  */
-
-  return {
-    type: "value",
-    value: "",
-  };
-}
-
-
-/*
-==========================================================
-CREAR XML DE CELDA
-==========================================================
-*/
-
-function createCellXML({
-  address,
-  style,
-  value,
-}) {
-
-  const styleAttribute =
-    style
-      ? ` s="${style}"`
-      : "";
-
-
-  /*
-  --------------------------------------------------------
-  CELDA CON TEXTO INLINE
-  --------------------------------------------------------
-  */
-
-  if (
-    value.type === "inline"
-  ) {
-
-    return (
-      `<c r="${address}"${styleAttribute} t="inlineStr">` +
-      `<is><t>${value.value}</t></is>` +
-      `</c>`
-    );
-  }
-
-
-  /*
-  --------------------------------------------------------
-  CELDA NORMAL
-  --------------------------------------------------------
-  */
-
-  return (
-    `<c r="${address}"${styleAttribute}>` +
-    `<v>${value.value}</v>` +
-    `</c>`
-  );
-}
-
-
-/*
-==========================================================
-INSERTAR CELDA EN SU FILA
-==========================================================
-
-Las nuevas celdas se insertan de izquierda a derecha.
-
-Ejemplo:
-
-A1
-B1
-D1
-
-Si necesitamos crear C1:
-
-A1
-B1
-C1
-D1
-==========================================================
-*/
-
-function insertCellIntoRow(
-  xml,
-  rowNumber,
-  cellXML
-) {
-
-  const rowRegex =
-    new RegExp(
-      `<row\\b[^>]*\\br=["']${rowNumber}["'][^>]*>[\\s\\S]*?<\\/row>`,
-      "i"
-    );
-
-  const rowMatch =
-    xml.match(
-      rowRegex
-    );
-
-  if (!rowMatch) {
-    return xml;
-  }
-
-  const rowXML =
-    rowMatch[0];
-
-
-  /*
-  --------------------------------------------------------
-  OBTENER COLUMNA DE NUEVA CELDA
-  --------------------------------------------------------
-  */
-
-  const newCellMatch =
-    cellXML.match(
-      /\br=["']([A-Z]+)\d+["']/i
-    );
-
-  if (!newCellMatch) {
-    return xml;
-  }
-
-  const newColumn =
-    columnToNumber(
-      newCellMatch[1]
-        .toUpperCase()
-    );
-
-
-  /*
-  --------------------------------------------------------
-  BUSCAR POSICIÓN CORRECTA
-  --------------------------------------------------------
-  */
-
-  const cellRegex =
-    /<c\b[^>]*\br=["']([A-Z]+)\d+["'][^>]*>/gi;
-
-  let match;
-
-  let insertPosition = -1;
-
-  while (
-    (match =
-      cellRegex.exec(
-        rowXML
-      )) !== null
-  ) {
-
-    const existingColumn =
-      columnToNumber(
-        match[1]
-          .toUpperCase()
-      );
-
-
-    /*
-    Si encontramos una columna mayor,
-    insertamos antes de ella.
-    */
-
-    if (
-      existingColumn >
-      newColumn
-    ) {
-
-      insertPosition =
-        match.index;
+  for (let i = 0; i < rows.length; i++) {
+    if (parseInt(rows[i].getAttribute("r"), 10) === rowNum) {
+      rowNode = rows[i];
 
       break;
     }
   }
 
-
   /*
   --------------------------------------------------------
-  SI NO HAY COLUMNA POSTERIOR
+  CREAR FILA
   --------------------------------------------------------
   */
 
-  if (
-    insertPosition === -1
-  ) {
+  if (!rowNode) {
+    rowNode = xmlDoc.createElementNS(sheetData.namespaceURI, "row");
 
-    insertPosition =
-      rowXML.lastIndexOf(
-        "</row>"
-      );
+    rowNode.setAttribute("r", rowNum);
 
-    if (
-      insertPosition === -1
-    ) {
-      return xml;
+    sheetData.appendChild(rowNode);
+  }
+
+  const targetRef = `${numberToColumn(colNum)}${rowNum}`;
+
+  const cells = rowNode.getElementsByTagName("c");
+
+  /*
+  --------------------------------------------------------
+  BUSCAR CELDA
+  --------------------------------------------------------
+  */
+
+  for (let i = 0; i < cells.length; i++) {
+    if (cells[i].getAttribute("r") === targetRef) {
+      return cells[i];
     }
   }
 
-
   /*
   --------------------------------------------------------
-  INSERTAR
+  CREAR CELDA
   --------------------------------------------------------
   */
 
-  const newRowXML =
-    rowXML.slice(
-      0,
-      insertPosition
-    ) +
-    cellXML +
-    rowXML.slice(
-      insertPosition
-    );
+  const newCell = xmlDoc.createElementNS(sheetData.namespaceURI, "c");
 
+  newCell.setAttribute("r", targetRef);
+
+  let inserted = false;
 
   /*
   --------------------------------------------------------
-  REEMPLAZAR FILA
+  INSERTAR EN ORDEN
   --------------------------------------------------------
   */
 
-  return xml.replace(
-    rowRegex,
-    newRowXML
-  );
-}
+  for (let i = 0; i < cells.length; i++) {
+    const currentRef = cells[i].getAttribute("r");
 
+    const currentCol = decodeCell(currentRef).col;
 
-/*
-==========================================================
-OBTENER COLUMNA MÁXIMA UTILIZADA
-==========================================================
-*/
+    if (currentCol > colNum) {
+      rowNode.insertBefore(newCell, cells[i]);
 
-function getMaxColumnFromXML(
-  xml
-) {
+      inserted = true;
 
-  const cellRegex =
-    /<c\b[^>]*\br=["']([A-Z]+)\d+["']/gi;
-
-  let match;
-
-  let maxColumn = 1;
-
-  while (
-    (match =
-      cellRegex.exec(
-        xml
-      )) !== null
-  ) {
-
-    const column =
-      columnToNumber(
-        match[1]
-          .toUpperCase()
-      );
-
-    if (
-      column > maxColumn
-    ) {
-
-      maxColumn =
-        column;
+      break;
     }
   }
 
-  return maxColumn;
-}
+  if (!inserted) {
+    rowNode.appendChild(newCell);
+  }
 
+  return newCell;
+}
 
 /*
 ==========================================================
-NORMALIZAR ANCHO DE COLUMNAS
-==========================================================
-
-Todas las columnas utilizadas tendrán exactamente
-el mismo ancho.
-
-Por ejemplo:
-
-A = 18
-B = 18
-C = 18
-D = 18
-E = 18
-F = 18
-...
+AJUSTAR ANCHO DE COLUMNAS
 ==========================================================
 */
 
-function normalizeColumnWidths(
-  xml,
-  width = COLUMN_WIDTH
-) {
+function applyColumnWidths(xmlDoc, width) {
+  const worksheet = xmlDoc.getElementsByTagName("worksheet")[0];
 
-  const maxColumn =
-    getMaxColumnFromXML(
-      xml
-    );
+  const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
 
-
-  /*
-  --------------------------------------------------------
-  CREAR CONFIGURACIÓN DE COLUMNAS
-  --------------------------------------------------------
-  */
-
-  const colsXML =
-    `<cols>` +
-    `<col min="1" max="${maxColumn}" width="${width}" customWidth="1"/>` +
-    `</cols>`;
-
-
-  /*
-  --------------------------------------------------------
-  SI YA EXISTE <cols>
-  --------------------------------------------------------
-  */
-
-  const colsRegex =
-    /<cols\b[^>]*>[\s\S]*?<\/cols>/i;
-
-  if (
-    colsRegex.test(xml)
-  ) {
-
-    return xml.replace(
-      colsRegex,
-      colsXML
-    );
+  if (!worksheet || !sheetData) {
+    return;
   }
 
+  let colsNode = xmlDoc.getElementsByTagName("cols")[0];
 
   /*
   --------------------------------------------------------
-  SI NO EXISTE <cols>
-  --------------------------------------------------------
-
-  Lo insertamos antes de <sheetData>.
+  CREAR <cols> SI NO EXISTE
   --------------------------------------------------------
   */
 
-  const sheetDataPosition =
-    xml.search(
-      /<sheetData\b/i
-    );
+  if (!colsNode) {
+    colsNode = xmlDoc.createElementNS(worksheet.namespaceURI, "cols");
 
-  if (
-    sheetDataPosition === -1
-  ) {
-
-    return xml;
+    worksheet.insertBefore(colsNode, sheetData);
   }
 
+  /*
+  --------------------------------------------------------
+  ENCONTRAR ÚLTIMA COLUMNA
+  --------------------------------------------------------
+  */
 
-  return (
-    xml.slice(
-      0,
-      sheetDataPosition
-    ) +
-    colsXML +
-    xml.slice(
-      sheetDataPosition
-    )
-  );
+  let maxCol = 1;
+
+  const cells = xmlDoc.getElementsByTagName("c");
+
+  for (let i = 0; i < cells.length; i++) {
+    const ref = cells[i].getAttribute("r");
+
+    if (ref) {
+      const col = decodeCell(ref).col;
+
+      if (col > maxCol) {
+        maxCol = col;
+      }
+    }
+  }
+
+  /*
+  --------------------------------------------------------
+  APLICAR ANCHO
+  --------------------------------------------------------
+  */
+
+  colsNode.innerHTML = `<col min="1" max="${maxCol}" width="${width}" customWidth="1"/>`;
 }
