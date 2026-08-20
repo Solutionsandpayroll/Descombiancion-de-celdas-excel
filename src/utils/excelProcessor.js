@@ -677,11 +677,7 @@ function findOrCreateCell(xmlDoc, rowNum, colNum) {
 
   let inserted = false;
 
-  /*
-  --------------------------------------------------------
-  INSERTAR EN ORDEN
-  --------------------------------------------------------
-  */
+  
 
   for (let i = 0; i < cells.length; i++) {
     const currentRef = cells[i].getAttribute("r");
@@ -704,11 +700,7 @@ function findOrCreateCell(xmlDoc, rowNum, colNum) {
   return newCell;
 }
 
-/*
-==========================================================
-AJUSTAR ANCHO DE COLUMNAS
-==========================================================
-*/
+
 
 function applyColumnWidths(xmlDoc, width) {
   const worksheet = xmlDoc.getElementsByTagName("worksheet")[0];
@@ -721,23 +713,14 @@ function applyColumnWidths(xmlDoc, width) {
 
   let colsNode = xmlDoc.getElementsByTagName("cols")[0];
 
-  /*
-  --------------------------------------------------------
-  CREAR <cols> SI NO EXISTE
-  --------------------------------------------------------
-  */
-
+  
   if (!colsNode) {
     colsNode = xmlDoc.createElementNS(worksheet.namespaceURI, "cols");
 
     worksheet.insertBefore(colsNode, sheetData);
   }
 
-  /*
-  --------------------------------------------------------
-  ENCONTRAR ÚLTIMA COLUMNA
-  --------------------------------------------------------
-  */
+ 
 
   let maxCol = 1;
 
@@ -755,11 +738,7 @@ function applyColumnWidths(xmlDoc, width) {
     }
   }
 
-  /*
-  --------------------------------------------------------
-  APLICAR ANCHO
-  --------------------------------------------------------
-  */
+ 
 
   colsNode.innerHTML = `<col min="1" max="${maxCol}" width="${width}" customWidth="1"/>`;
 }
