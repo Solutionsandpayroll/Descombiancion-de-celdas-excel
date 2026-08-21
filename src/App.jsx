@@ -14,6 +14,7 @@ import {
   User,
   Info,
   ChevronDown,
+  Table,
 } from "lucide-react";
 
 import {
@@ -272,12 +273,23 @@ function App() {
 
       {/* CONTENIDO */}
       <main className="max-w-6xl mx-auto px-6 py-8">
+        {/* TITULO */}
+        <div className="text-center mb-6">
+          <h2 className="text-3xl md:text-4xl font-bold">
+            Automatizador de Excel GTN
+          </h2>
+          <p className="mt-3 text-slate-500 max-w-2xl mx-auto">
+            Carga tus archivos de Costos y Provisiones, Consolidado o
+            Columnarios para descombinar automáticamente las celdas.
+          </p>
+        </div>
+
         {/* COMO USAR */}
-        <div className="mb-6">
+        <div className="mb-8">
           <button
             type="button"
             onClick={() => setShowHelp(!showHelp)}
-            className="w-full flex items-center justify-between px-5 py-4 rounded-2xl bg-blue-50 border border-blue-200 hover:bg-blue-100 transition-colors"
+            className="w-full flex items-center justify-between px-5 py-4 rounded-2xl bg-blue-50 border border-blue-200 hover:bg-blue-100 transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-3">
               <Info className="w-6 h-6 text-blue-700" />
@@ -306,17 +318,6 @@ function App() {
               </p>
             </div>
           )}
-        </div>
-
-        {/* TITULO */}
-        <div className="text-center mb-8">
-          <h2 className="text-3xl md:text-4xl font-bold">
-            Automatizador de Excel GTN
-          </h2>
-          <p className="mt-3 text-slate-500 max-w-2xl mx-auto">
-            Carga tus archivos de Costos y Provisiones, Consolidado o
-            Columnarios para descombinar automáticamente las celdas.
-          </p>
         </div>
 
         {/* CARD */}
@@ -404,7 +405,7 @@ function App() {
 
                 <button
                   onClick={resetAll}
-                  className="p-2 rounded-lg hover:bg-slate-100 text-slate-500"
+                  className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -428,40 +429,23 @@ function App() {
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 mb-6">
                 <div className="flex items-center gap-2 mb-3">
                   <Layers className="w-5 h-5 text-blue-700" />
-                  <h4 className="font-semibold">Hojas detectadas</h4>
+                  <span className="font-semibold text-slate-800">
+                    Resumen del análisis
+                  </span>
                 </div>
-
-                <div className="flex flex-wrap gap-2">
-                  {fileInfo.sheetNames.map((sheetName) => (
-                    <span
-                      key={sheetName}
-                      className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-sm"
-                    >
-                      {sheetName}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-blue-50 border border-blue-100 rounded-xl p-5 mb-6">
-                <div className="flex gap-3">
-                  <Info className="w-5 h-5 text-blue-600 flex-shrink-0" />
-                  <p className="text-sm text-blue-900 leading-6">
-                    <strong>¿Qué hará la aplicación?</strong>
-                    <br />
-                    El archivo será procesado manteniendo su estructura
-                    original. Las celdas combinadas serán descombinadas y el
-                    valor de la celda principal será colocado en las celdas
-                    correspondientes.
-                  </p>
-                </div>
+                <p className="text-sm text-slate-600">
+                  Se identificaron {fileInfo.mergesCount} celdas combinadas en{" "}
+                  {fileInfo.sheetNames.length} hoja(s). Haz clic en procesar
+                  para descombinarlas.
+                </p>
               </div>
 
               <button
+                type="button"
                 onClick={handleProcess}
-                className="w-full flex items-center justify-center gap-3 bg-blue-700 hover:bg-blue-800 text-white font-semibold py-4 px-6 rounded-xl transition-colors"
+                className="w-full py-4 px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                Procesar y descombinar Excel
+                <span>Procesar y descombinar Excel</span>
                 <ArrowRight className="w-5 h-5" />
               </button>
             </div>
@@ -471,11 +455,9 @@ function App() {
           {status === "processing" && (
             <div className="p-16 text-center">
               <RefreshCw className="w-12 h-12 text-blue-600 animate-spin mx-auto" />
-              <h3 className="text-xl font-bold mt-5">
-                Descombinando celdas...
-              </h3>
+              <h3 className="text-xl font-bold mt-5">Procesando Excel...</h3>
               <p className="text-sm text-slate-500 mt-2">
-                Procesando todas las hojas del archivo.
+                Descombinando celdas y manteniendo la estructura del contenido.
               </p>
             </div>
           )}
@@ -483,58 +465,80 @@ function App() {
           {/* ÉXITO */}
           {status === "success" && (
             <div className="p-8">
-              <div className="text-center">
-                <div className="w-20 h-20 rounded-full bg-green-100 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-12 h-12 text-green-600" />
-                </div>
-
-                <h3 className="text-2xl font-bold mt-6">
-                  ¡Archivo procesado correctamente!
-                </h3>
-
-                <p className="text-slate-500 mt-2 max-w-xl mx-auto">
-                  Las celdas combinadas fueron descombinadas. El archivo conserva
-                  la estructura original tanto como sea posible.
-                </p>
-              </div>
-
-              <div className="max-w-md mx-auto mt-7 bg-slate-50 border border-slate-200 rounded-xl p-5">
-                <div className="flex justify-between py-2 gap-4">
-                  <span className="text-slate-500">Archivo</span>
-                  <span className="font-medium truncate">{file?.name}</span>
-                </div>
-
-                <div className="flex justify-between py-2">
-                  <span className="text-slate-500">Rangos procesados</span>
-                  <span className="font-bold text-blue-700">
-                    {processedZip?.__gtnProcessedMerges ??
-                      fileInfo?.mergesCount ??
-                      0}
-                  </span>
+              <div className="flex items-center gap-3 mb-6 text-emerald-600">
+                <CheckCircle2 className="w-8 h-8" />
+                <div>
+                  <h3 className="text-xl font-bold text-slate-900">
+                    ¡Archivo procesado con éxito!
+                  </h3>
+                  <p className="text-sm text-slate-500">
+                    Las celdas combinadas se han separado correctamente.
+                  </p>
                 </div>
               </div>
 
-              {/* VISTA PREVIA */}
-              <div className="mt-8">
-                <PreviewTable workbook={previewWorkbook} />
-              </div>
+              {/* VISTA PREVIA TABLA DE RESULTADOS */}
+              {previewWorkbook && previewWorkbook.SheetNames.length > 0 && (
+                <div className="mb-6 border border-slate-200 rounded-xl overflow-hidden bg-white">
+                  <div className="p-4 bg-slate-100 font-semibold border-b border-slate-200 text-slate-700 flex items-center gap-2">
+                    <Table className="w-5 h-5 text-blue-600" />
+                    <span>Vista previa de datos procesados (Hoja: {previewWorkbook.SheetNames[0]})</span>
+                  </div>
+                  <div className="overflow-x-auto max-h-80">
+                    <table className="w-full text-left text-xs text-slate-700 border-collapse">
+                      <tbody>
+                        {(() => {
+                          const firstSheetName = previewWorkbook.SheetNames[0];
+                          const worksheet = previewWorkbook.Sheets[firstSheetName];
+                          const rows = XLSX.utils.sheet_to_json(worksheet, {
+                            header: 1,
+                            defval: "",
+                          });
 
-              {/* BOTONES */}
-              <div className="max-w-md mx-auto mt-8 space-y-3">
+                          return rows.slice(0, 15).map((row, rowIndex) => (
+                            <tr
+                              key={rowIndex}
+                              className={`border-b border-slate-100 ${
+                                rowIndex === 0
+                                  ? "bg-slate-50 font-bold text-slate-900"
+                                  : "hover:bg-slate-50"
+                              }`}
+                            >
+                              {row.map((cell, colIndex) => (
+                                <td
+                                  key={colIndex}
+                                  className="p-2.5 border-r border-slate-100 whitespace-nowrap min-w-[100px]"
+                                >
+                                  {cell !== undefined && cell !== null
+                                    ? String(cell)
+                                    : ""}
+                                </td>
+                              ))}
+                            </tr>
+                          ));
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-4 mb-6">
                 <button
+                  type="button"
                   onClick={handleDownload}
-                  className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white font-bold py-4 rounded-xl transition-colors"
+                  className="flex-1 py-4 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <Download className="w-5 h-5" />
-                  Descargar Excel corregido
+                  <span>Descargar Excel Procesado</span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={resetAll}
-                  className="w-full flex items-center justify-center gap-2 bg-white hover:bg-slate-50 text-slate-700 font-medium py-3 rounded-xl border border-slate-300"
+                  className="py-4 px-6 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition-colors cursor-pointer"
                 >
-                  <RefreshCw className="w-4 h-4" />
-                  Procesar otro archivo
+                  Cargar otro archivo
                 </button>
               </div>
             </div>
@@ -542,167 +546,36 @@ function App() {
 
           {/* ERROR */}
           {status === "error" && (
-            <div className="p-12 text-center">
-              <div className="w-16 h-16 rounded-full bg-red-100 flex items-center justify-center mx-auto">
-                <AlertCircle className="w-10 h-10 text-red-600" />
-              </div>
-
-              <h3 className="text-xl font-bold mt-5">Ocurrió un error</h3>
-
-              <p className="text-red-600 text-sm mt-2 max-w-lg mx-auto">
+            <div className="p-8 text-center">
+              <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
+              <h3 className="text-xl font-bold text-slate-900 mb-2">
+                Ocurrió un error
+              </h3>
+              <p className="text-slate-600 mb-6 max-w-md mx-auto">
                 {errorMessage}
               </p>
-
               <button
+                type="button"
                 onClick={resetAll}
-                className="mt-6 px-6 py-3 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-semibold"
+                className="py-3 px-6 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
               >
                 Intentar nuevamente
               </button>
             </div>
           )}
         </div>
-
-        {/* FOOTER */}
-        <div className="text-center mt-8">
-          <p className="text-xs text-slate-400">
-            Solutions & Payroll • Automatizador GTN
-          </p>
-        </div>
       </main>
     </div>
   );
 }
 
-/* =========================================================
-    STAT CARD
-========================================================= */
-
 function StatCard({ label, value }) {
   return (
-    <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className="text-xl font-bold text-slate-900 mt-1">{value}</p>
-    </div>
-  );
-}
-
-/* =========================================================
-    VISTA PREVIA
-========================================================= */
-
-function PreviewTable({ workbook }) {
-  const [selectedSheet, setSelectedSheet] = useState(
-    workbook?.SheetNames?.[0] || ""
-  );
-
-  // Sincronizar el estado cuando cambia el archivo cargado
-  useEffect(() => {
-    if (workbook?.SheetNames?.length) {
-      setSelectedSheet(workbook.SheetNames[0]);
-    }
-  }, [workbook]);
-
-  if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
-    return null;
-  }
-
-  const sheetName = selectedSheet || workbook.SheetNames[0];
-  const sheet = workbook.Sheets[sheetName];
-
-  if (!sheet || !sheet["!ref"]) {
-    return (
-      <div className="border border-slate-300 rounded-xl p-8 text-center text-slate-500">
-        Esta hoja no contiene datos para mostrar.
-      </div>
-    );
-  }
-
-  /* RANGO */
-  const range = XLSX.utils.decode_range(sheet["!ref"]);
-  const maxRows = Math.min(range.e.r, 19);
-  const maxCols = range.e.c;
-
-  /* CREAR FILAS */
-  const rows = [];
-  for (let row = 0; row <= maxRows; row++) {
-    const currentRow = [];
-    for (let col = 0; col <= maxCols; col++) {
-      const address = XLSX.utils.encode_cell({ r: row, c: col });
-      const cell = sheet[address];
-      let value = "";
-
-      if (cell) {
-        if (cell.w !== undefined && cell.w !== null) {
-          value = cell.w;
-        } else if (cell.v !== undefined && cell.v !== null) {
-          value = cell.v;
-        }
-      }
-      currentRow.push(value);
-    }
-    rows.push(currentRow);
-  }
-
-  /* RENDER TABLA */
-  return (
-    <div className="w-full">
-      {/* ENCABEZADO Y SELECTOR */}
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center">
-              <FileSpreadsheet className="w-5 h-5 text-blue-700" />
-            </div>
-            <h3 className="text-xl font-bold">Vista previa</h3>
-          </div>
-          <p className="text-sm text-slate-500 mt-2">
-            Revisa cómo quedaron los datos después de descombinar las celdas.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-slate-500">Hoja:</span>
-          <select
-            value={sheetName}
-            onChange={(e) => setSelectedSheet(e.target.value)}
-            className="border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm font-medium text-slate-700 outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            {workbook.SheetNames.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* TABLA HTML */}
-      <div className="border border-slate-300 rounded-xl overflow-x-auto shadow-sm bg-white">
-        <table className="w-full text-sm text-left text-slate-600 border-collapse">
-          <tbody>
-            {rows.map((row, rowIndex) => (
-              <tr
-                key={rowIndex}
-                className={
-                  rowIndex === 0
-                    ? "bg-slate-100 font-semibold text-slate-800"
-                    : "hover:bg-slate-50 border-t border-slate-200"
-                }
-              >
-                {row.map((cellValue, colIndex) => (
-                  <td
-                    key={colIndex}
-                    className="px-4 py-2.5 border-r border-slate-200 whitespace-nowrap text-xs max-w-[200px] truncate"
-                  >
-                    {cellValue}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+    <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">
+      <span className="text-xs text-slate-500 font-medium block">{label}</span>
+      <span className="text-lg font-bold text-slate-800 mt-1 block">
+        {value}
+      </span>
     </div>
   );
 }

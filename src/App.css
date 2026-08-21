@@ -7,6 +7,14 @@
     font-family: ui-sans-serif, system-ui, sans-serif;
     min-height: 100vh;
   }
+
+  /* REGLA DE CURSORES INTERACTIVOS */
+  button,
+  a,
+  label,
+  [role="button"] {
+    cursor: pointer;
+  }
 }
 
 /* Clases de apoyo personalizadas para los estilos de las tarjetas */
