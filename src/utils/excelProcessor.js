@@ -10,6 +10,21 @@ export const analyzeGTNFile = async (file) => {
 
   let totalMerges = 0;
   const sheetsInfo = [];
+  
+  let fileCompany = "";
+  let fileNit = "";
+  let fileDateTime = "";
+
+  let sharedStrings = [];
+  if (zip.files["xl/sharedStrings.xml"]) {
+    const sharedStringsText = await zip.files["xl/sharedStrings.xml"].async("text");
+    const parser = new DOMParser();
+    const sharedDoc = parser.parseFromString(sharedStringsText, "application/xml");
+    const siNodes = sharedDoc.getElementsByTagName("si");
+    for (const si of siNodes) {
+      sharedStrings.push(si.textContent || "");
+    }
+  }
 
   for (let i = 0; i < sheetFiles.length; i++) {
     const fileName = sheetFiles[i];
@@ -19,6 +34,76 @@ export const analyzeGTNFile = async (file) => {
     const mergeCells = xmlDoc.getElementsByTagName("mergeCell");
 
     totalMerges += mergeCells.length;
+
+    const sheetDataNode = xmlDoc.getElementsByTagName("sheetData")[0];
+    const getCellRealText = (cell) => {
+      if (!cell) return "";
+      const t = cell.getAttribute("t");
+      const vNode = cell.getElementsByTagName("v")[0];
+      const isNode = cell.getElementsByTagName("is")[0];
+      if (isNode) return isNode.textContent.trim();
+      if (!vNode) return cell.textContent.trim();
+      const val = vNode.textContent.trim();
+      if (t === "s") {
+        const index = parseInt(val, 10);
+        return sharedStrings[index] !== undefined ? sharedStrings[index].trim() : val;
+      }
+      return val;
+    };
+
+    if (sheetDataNode) {
+      const rows = Array.from(sheetDataNode.getElementsByTagName("row"));
+      for (const row of rows) {
+        const rowNum = parseInt(row.getAttribute("r"), 10);
+        
+        if (rowNum >= 1 && rowNum <= 10) {
+          const cells = Array.from(row.getElementsByTagName("c"));
+          for (let cIdx = 0; cIdx < cells.length; cIdx++) {
+            const cell = cells[cIdx];
+            const txt = getCellRealText(cell);
+            if (!txt) continue;
+
+            if (!fileNit) {
+              const cleanNumMatch = txt.match(/\b(\d{1,3}[.,]?\d{3}[.,]?\d{3}-\d)\b/) || txt.match(/\b(\d{8,11})\b/);
+              if (cleanNumMatch && !txt.includes("/") && !txt.includes(":") && !/página|usuario|reporte/i.test(txt)) {
+                fileNit = txt.trim();
+              }
+            }
+
+            if (!fileDateTime) {
+              if (/fecha/i.test(txt)) {
+                let cleanDate = txt.replace(/fecha[:\s]*/gi, "").trim();
+                if (cleanDate.length >= 6) {
+                  fileDateTime = cleanDate;
+                } else if (cIdx + 1 < cells.length) {
+                  const nextCellText = getCellRealText(cells[cIdx + 1]);
+                  if (nextCellText) fileDateTime = nextCellText;
+                }
+              } else {
+                const matchDateTime = txt.match(/\b\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}(?::\d{2})?\b/) || txt.match(/\b\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\b/) || txt.match(/\b\d{2}\/\d{2}\/\d{4}\b/);
+                if (matchDateTime) {
+                  fileDateTime = matchDateTime[0];
+                } else if (!isNaN(txt) && Number(txt) > 30000 && Number(txt) < 60000) {
+                  const serialDate = excelSerialToDateTime(Number(txt));
+                  if (serialDate) fileDateTime = serialDate;
+                }
+              }
+            }
+
+            if (
+              !fileCompany &&
+              txt.length > 4 &&
+              isNaN(txt) &&
+              !/REPORTE|COLUMNARIO|FECHA|USUARIO|P[ÁA]GINA|NOMPLCOL/i.test(txt) &&
+              !/\d{2}\/\d{2}\/\d{4}/.test(txt) &&
+              !/\b\d{7,12}(-\d)?\b/.test(txt)
+            ) {
+              fileCompany = txt;
+            }
+          }
+        }
+      }
+    }
 
     sheetsInfo.push({
       name: `Hoja ${i + 1}`,
@@ -33,6 +118,11 @@ export const analyzeGTNFile = async (file) => {
     sheetNames: sheetsInfo.map((s) => s.name),
     sheetsInfo,
     mergesCount: totalMerges,
+    metadata: {
+      empresa: fileCompany || "EMPRESA DESCONOCIDA",
+      nit: fileNit || "NIT NO ENCONTRADO",
+      fecha: fileDateTime || "FECHA NO ENCONTRADA"
+    }
   };
 };
 
@@ -40,11 +130,25 @@ export const processExcelWithJSZip = async (file) => {
   const arrayBuffer = await file.arrayBuffer();
   const zip = await JSZip.loadAsync(arrayBuffer);
 
+  let sharedStrings = [];
+  if (zip.files["xl/sharedStrings.xml"]) {
+    const sharedStringsText = await zip.files["xl/sharedStrings.xml"].async("text");
+    const parser = new DOMParser();
+    const sharedDoc = parser.parseFromString(sharedStringsText, "application/xml");
+    const siNodes = sharedDoc.getElementsByTagName("si");
+    for (const si of siNodes) {
+      sharedStrings.push(si.textContent || "");
+    }
+  }
+
   const sheetFiles = Object.keys(zip.files).filter((name) =>
     /^xl\/worksheets\/sheet\d+\.xml$/i.test(name)
   );
 
   let totalProcessed = 0;
+  let globalCompany = "";
+  let globalNit = "";
+  let globalDateTime = "";
 
   for (const sheetFile of sheetFiles) {
     const xmlText = await zip.files[sheetFile].async("text");
@@ -53,13 +157,92 @@ export const processExcelWithJSZip = async (file) => {
 
     const sheetDataNode = xmlDoc.getElementsByTagName("sheetData")[0];
     
+    const getCellRealText = (cell) => {
+      if (!cell) return "";
+      const t = cell.getAttribute("t");
+      const vNode = cell.getElementsByTagName("v")[0];
+      const isNode = cell.getElementsByTagName("is")[0];
+      
+      if (isNode) return isNode.textContent.trim();
+      if (!vNode) return cell.textContent.trim();
+      
+      const val = vNode.textContent.trim();
+      if (t === "s") {
+        const index = parseInt(val, 10);
+        return sharedStrings[index] !== undefined ? sharedStrings[index].trim() : val;
+      }
+      return val;
+    };
+
+    let detectedCompany = "";
+    let detectedNit = "";
+    let detectedDateTime = "";
+
+    if (sheetDataNode) {
+      const rows = Array.from(sheetDataNode.getElementsByTagName("row"));
+      for (const row of rows) {
+        const rowNum = parseInt(row.getAttribute("r"), 10);
+        
+        if (rowNum >= 1 && rowNum <= 10) {
+          const cells = Array.from(row.getElementsByTagName("c"));
+          for (let cIdx = 0; cIdx < cells.length; cIdx++) {
+            const cell = cells[cIdx];
+            const txt = getCellRealText(cell);
+            if (!txt) continue;
+
+            if (!detectedNit) {
+              const cleanNumMatch = txt.match(/\b(\d{1,3}[.,]?\d{3}[.,]?\d{3}-\d)\b/) || txt.match(/\b(\d{8,11})\b/);
+              if (cleanNumMatch && !txt.includes("/") && !txt.includes(":") && !/página|usuario|reporte/i.test(txt)) {
+                detectedNit = txt.trim();
+              }
+            }
+
+            if (!detectedDateTime) {
+              if (/fecha/i.test(txt)) {
+                let cleanDate = txt.replace(/fecha[:\s]*/gi, "").trim();
+                if (cleanDate.length >= 6) {
+                  detectedDateTime = cleanDate;
+                } else if (cIdx + 1 < cells.length) {
+                  const nextCellText = getCellRealText(cells[cIdx + 1]);
+                  if (nextCellText) detectedDateTime = nextCellText;
+                }
+              } else {
+                const matchDateTime = txt.match(/\b\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}(?::\d{2})?\b/) || txt.match(/\b\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\b/) || txt.match(/\b\d{2}\/\d{2}\/\d{4}\b/);
+                if (matchDateTime) {
+                  detectedDateTime = matchDateTime[0];
+                } else if (!isNaN(txt) && Number(txt) > 30000 && Number(txt) < 60000) {
+                  const serialDate = excelSerialToDateTime(Number(txt));
+                  if (serialDate) detectedDateTime = serialDate;
+                }
+              }
+            }
+
+            if (
+              !detectedCompany &&
+              txt.length > 4 &&
+              isNaN(txt) &&
+              !/REPORTE|COLUMNARIO|FECHA|USUARIO|P[ÁA]GINA|NOMPLCOL/i.test(txt) &&
+              !/\d{2}\/\d{2}\/\d{4}/.test(txt) &&
+              !/\b\d{7,12}(-\d)?\b/.test(txt)
+            ) {
+              detectedCompany = txt;
+            }
+          }
+        }
+      }
+    }
+
+    if (detectedCompany && !globalCompany) globalCompany = detectedCompany;
+    if (detectedNit && !globalNit) globalNit = detectedNit;
+    if (detectedDateTime && !globalDateTime) globalDateTime = detectedDateTime;
+
     let tableHeaderRow = 18;
     if (sheetDataNode) {
       const rows = Array.from(sheetDataNode.getElementsByTagName("row"));
       for (const row of rows) {
         const rowNum = parseInt(row.getAttribute("r"), 10);
         const cells = Array.from(row.getElementsByTagName("c"));
-        const textContent = cells.map((c) => c.textContent || "").join(" ");
+        const textContent = cells.map((c) => getCellRealText(c)).join(" ");
 
         if (
           /Codigo|Nombre|Empleado|NO OPERA|Concepto|Cédula|Cedula/i.test(
@@ -99,7 +282,7 @@ export const processExcelWithJSZip = async (file) => {
 
         if (!sourceCell) continue;
 
-        const cellText = (sourceCell.textContent || "").trim();
+        const cellText = getCellRealText(sourceCell);
         
         const isHeaderCategoryRow =
           start.row <= 12 &&
@@ -139,13 +322,13 @@ export const processExcelWithJSZip = async (file) => {
       mergeCellsNode.parentNode.removeChild(mergeCellsNode);
     }
 
-    forceHeaderElements(xmlDoc);
+    forceHeaderElements(xmlDoc, sharedStrings, detectedCompany, detectedNit, detectedDateTime);
 
     cleanEmptyDataColumns(xmlDoc, tableHeaderRow);
 
     adjustHeaderRowsHeight(xmlDoc);
 
-    applyColumnWidths(xmlDoc);
+    applyColumnWidths(xmlDoc, sharedStrings);
 
     const serializer = new XMLSerializer();
     const newXmlText = serializer.serializeToString(xmlDoc);
@@ -156,6 +339,12 @@ export const processExcelWithJSZip = async (file) => {
   await adjustDrawings(zip);
 
   zip.__gtnProcessedMerges = totalProcessed;
+  
+  zip.extractedMetadata = {
+    empresa: globalCompany || "EMPRESA DESCONOCIDA",
+    nit: globalNit ? globalNit.replace(/[^0-9.-]/g, "").trim() : "NIT NO ENCONTRADO",
+    fecha: globalDateTime ? globalDateTime.replace(/^fecha[:\s]*/i, "").trim() : "FECHA NO ENCONTRADA"
+  };
 
   return zip;
 };
@@ -247,7 +436,7 @@ function copyCellContent(sourceCell, targetCell) {
   }
 }
 
-function forceHeaderElements(xmlDoc) {
+function forceHeaderElements(xmlDoc, sharedStrings, detectedCompany, detectedNit, detectedDateTime) {
   const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
   if (!sheetData) return;
 
@@ -278,7 +467,7 @@ function forceHeaderElements(xmlDoc) {
   };
 
   const rows = Array.from(sheetData.getElementsByTagName("row"));
-  
+
   for (const row of rows) {
     const rowNum = parseInt(row.getAttribute("r"), 10);
     if (rowNum >= 1 && rowNum <= 17) {
@@ -299,10 +488,18 @@ function forceHeaderElements(xmlDoc) {
     }
   }
 
+  const companyName = detectedCompany || "EMPRESA DESCONOCIDA";
+  
+  const nitValue = detectedNit 
+    ? detectedNit.replace(/[^0-9.-]/g, "").trim() 
+    : "(Verificar archivo original)";
+  
+  const dateTimeValue = detectedDateTime ? detectedDateTime.replace(/^fecha[:\s]*/i, "").trim() : "";
+
   const leftConfigs = [
     { row: 2, text: "REPORTE COLUMNARIO" }, 
-    { row: 3, text: "SHERWIN WILLIAMS COLOMBIA S.A.S." },
-    { row: 4, text: "900.492.755-7" },
+    { row: 3, text: companyName },
+    { row: 4, text: nitValue }, 
     { row: 6, text: "GTN COLUMNARIO" }
   ];
 
@@ -312,7 +509,7 @@ function forceHeaderElements(xmlDoc) {
   }
 
   const rightConfigs = [
-    { row: 2, label: "Fecha:", val: "28/07/2026 12:15:10 PM" },
+    { row: 2, label: "Fecha:", val: dateTimeValue },
     { row: 4, label: "Usuario:", val: "novacloud\\sol-dpreciado" },
     { row: 5, label: "Reporte:", val: "NOMPLCOL" },
     { row: 8, label: "Página:", val: "1" }
@@ -327,6 +524,34 @@ function forceHeaderElements(xmlDoc) {
       setCalibriBoldInlineText(valCell, config.val);
     }
   }
+}
+
+function excelSerialToDateTime(serial) {
+  const utc_days = Math.floor(serial - 25569);
+  const utc_value = utc_days * 86400;
+  const fractional_day = serial - Math.floor(serial);
+  let total_seconds = Math.round(fractional_day * 86400);
+
+  const hours = Math.floor(total_seconds / 3600);
+  total_seconds %= 3600;
+  const minutes = Math.floor(total_seconds / 60);
+  const seconds = total_seconds % 60;
+
+  const date_info = new Date(utc_value * 1000);
+  const day = String(date_info.getUTCDate()).padStart(2, '0');
+  const month = String(date_info.getUTCMonth() + 1).padStart(2, '0');
+  const year = date_info.getUTCFullYear();
+
+  // Convertir a formato de 12 horas con AM/PM
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  const ampm = hours >= 12 ? 'p. m.' : 'a. m.';
+  
+  const timeStr = `${hour12}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')} ${ampm}`;
+  
+  if (fractional_day > 0) {
+    return `${day}/${month}/${year} ${timeStr}`;
+  }
+  return `${day}/${month}/${year}`;
 }
 
 function adjustHeaderRowsHeight(xmlDoc) {
@@ -492,7 +717,7 @@ function findOrCreateCell(xmlDoc, rowNum, colNum) {
   return newCell;
 }
 
-function applyColumnWidths(xmlDoc) {
+function applyColumnWidths(xmlDoc, sharedStrings) {
   const worksheet = xmlDoc.getElementsByTagName("worksheet")[0];
   const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
   if (!worksheet || !sheetData) return;
@@ -503,9 +728,24 @@ function applyColumnWidths(xmlDoc) {
     worksheet.insertBefore(colsNode, sheetData);
   }
 
+  const getCellText = (cell) => {
+    if (!cell) return "";
+    const t = cell.getAttribute("t");
+    const vNode = cell.getElementsByTagName("v")[0];
+    const isNode = cell.getElementsByTagName("is")[0];
+    
+    if (isNode) return isNode.textContent.trim();
+    if (!vNode) return cell.textContent.trim();
+    
+    const val = vNode.textContent.trim();
+    if (t === "s") {
+      const index = parseInt(val, 10);
+      return sharedStrings[index] !== undefined ? sharedStrings[index].trim() : val;
+    }
+    return val;
+  };
+
   const colWidths = {};
-  
-  // Columna A con ancho exacto de 1
   colWidths[1] = 1;
 
   const rows = Array.from(sheetData.getElementsByTagName("row"));
@@ -520,12 +760,12 @@ function applyColumnWidths(xmlDoc) {
       const { col } = decodeCell(ref);
       if (col === 1) continue;
 
-      const textLen = (cell.textContent || "").trim().length;
+      const textLen = getCellText(cell).length;
       
       const minW = col === 4 ? 38 : (col === 5 ? 15 : (col === 6 ? 28 : 18));
       const calculatedWidth = Math.min(Math.max(textLen + 6, minW), 45);
 
-      if (!colWidths[col] || calculatedWidth > colWidths[col]) {
+    if (!colWidths[col] || calculatedWidth > colWidths[col]) {
         colWidths[col] = calculatedWidth;
       }
     }
@@ -534,8 +774,7 @@ function applyColumnWidths(xmlDoc) {
   let colsHtml = "";
   Object.keys(colWidths).forEach((colIndex) => {
     const w = colWidths[colIndex];
-    const custom = colIndex === "1" ? "1" : "1";
-    colsHtml += `<col min="${colIndex}" max="${colIndex}" width="${w}" customWidth="${custom}"/>`;
+    colsHtml += `<col min="${colIndex}" max="${colIndex}" width="${w}" customWidth="1"/>`;
   });
 
   colsNode.innerHTML = colsHtml;
