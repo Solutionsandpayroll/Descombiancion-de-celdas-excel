@@ -282,7 +282,6 @@ function forceHeaderElements(xmlDoc) {
   for (const row of rows) {
     const rowNum = parseInt(row.getAttribute("r"), 10);
     if (rowNum >= 1 && rowNum <= 17) {
-      // Filas 2 a 9 un poco más grandes (14), el resto ultra delgadas (6)
       const hSize = rowNum <= 9 ? "14" : "6";
       row.setAttribute("ht", hSize);
       row.setAttribute("customHeight", "1");
@@ -340,7 +339,7 @@ function adjustHeaderRowsHeight(xmlDoc) {
     const rowNum = parseInt(row.getAttribute("r"), 10);
 
     if (rowNum >= 10 && rowNum <= 17) {
-      row.setAttribute("ht", "5"); // Altura ultra delgada para las filas de separación 10-17
+      row.setAttribute("ht", "5");
       row.setAttribute("customHeight", "1");
     }
   }
@@ -506,7 +505,8 @@ function applyColumnWidths(xmlDoc) {
 
   const colWidths = {};
   
-  colWidths[1] = 2;
+  // Columna A con ancho exacto de 1
+  colWidths[1] = 1;
 
   const rows = Array.from(sheetData.getElementsByTagName("row"));
 
@@ -534,7 +534,8 @@ function applyColumnWidths(xmlDoc) {
   let colsHtml = "";
   Object.keys(colWidths).forEach((colIndex) => {
     const w = colWidths[colIndex];
-    colsHtml += `<col min="${colIndex}" max="${colIndex}" width="${w}" customWidth="1"/>`;
+    const custom = colIndex === "1" ? "1" : "1";
+    colsHtml += `<col min="${colIndex}" max="${colIndex}" width="${w}" customWidth="${custom}"/>`;
   });
 
   colsNode.innerHTML = colsHtml;
