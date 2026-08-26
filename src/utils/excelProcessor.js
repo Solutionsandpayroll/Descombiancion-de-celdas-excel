@@ -51,6 +51,27 @@ export const processExcelWithJSZip = async (file) => {
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(xmlText, "application/xml");
 
+    const sheetDataNode = xmlDoc.getElementsByTagName("sheetData")[0];
+    
+    let tableHeaderRow = 18;
+    if (sheetDataNode) {
+      const rows = Array.from(sheetDataNode.getElementsByTagName("row"));
+      for (const row of rows) {
+        const rowNum = parseInt(row.getAttribute("r"), 10);
+        const cells = Array.from(row.getElementsByTagName("c"));
+        const textContent = cells.map((c) => c.textContent || "").join(" ");
+
+        if (
+          /Codigo|Nombre|Empleado|NO OPERA|Concepto|Cédula|Cedula/i.test(
+            textContent
+          )
+        ) {
+          tableHeaderRow = rowNum;
+          break;
+        }
+      }
+    }
+
     const mergeCellsNode = xmlDoc.getElementsByTagName("mergeCells")[0];
 
     if (mergeCellsNode) {
@@ -69,6 +90,10 @@ export const processExcelWithJSZip = async (file) => {
 
         const start = decodeCell(parts[0]);
         const end = decodeCell(parts[1]);
+
+        const newRefStart = `${numberToColumn(start.col)}${start.row}`;
+        const newRefEnd = `${numberToColumn(end.col)}${end.row}`;
+        mergeCell.setAttribute("ref", `${newRefStart}:${newRefEnd}`);
 
         const sourceCell = findOrCreateCell(xmlDoc, start.row, start.col);
 
@@ -116,7 +141,7 @@ export const processExcelWithJSZip = async (file) => {
 
     forceHeaderElements(xmlDoc);
 
-    cleanEmptyDataColumns(xmlDoc);
+    cleanEmptyDataColumns(xmlDoc, tableHeaderRow);
 
     adjustHeaderRowsHeight(xmlDoc);
 
@@ -190,13 +215,13 @@ async function adjustDrawings(zip) {
 
       const fromCol = fromNode.getElementsByTagName("xdr:col")[0];
       const fromRow = fromNode.getElementsByTagName("xdr:row")[0];
-      const toCol = toNode.getElementsByTagName("xdr:to")[0];
-      const toRow = toNode.getElementsByTagName("xdr:to")[0];
+      const toCol = toNode.getElementsByTagName("xdr:col")[0];
+      const toRow = toNode.getElementsByTagName("xdr:row")[0];
 
-      if (fromCol) fromCol.textContent = "0";
-      if (fromRow) fromRow.textContent = "6"; 
-      if (toCol) toCol.textContent = "3";
-      if (toRow) toRow.textContent = "12";
+      if (fromCol) fromCol.textContent = "1"; 
+      if (fromRow) fromRow.textContent = "1"; 
+      if (toCol) toCol.textContent = "2";   
+      if (toRow) toRow.textContent = "5";   
     }
 
     const newXmlText = serializer.serializeToString(xmlDoc);
@@ -226,27 +251,6 @@ function forceHeaderElements(xmlDoc) {
   const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
   if (!sheetData) return;
 
-  const rows = Array.from(sheetData.getElementsByTagName("row"));
-  for (const row of rows) {
-    const rowNum = parseInt(row.getAttribute("r"), 10);
-    if (rowNum <= 20) {
-      const cells = Array.from(row.getElementsByTagName("c"));
-      for (const cell of cells) {
-        const ref = cell.getAttribute("r");
-        if (ref) {
-          const { col } = decodeCell(ref);
-          if (col === 5 || col === 6 || col === 7 || (col >= 8 && col <= 16)) {
-            while (cell.firstChild) {
-              cell.removeChild(cell.firstChild);
-            }
-            cell.removeAttribute("t");
-            cell.removeAttribute("s"); 
-          }
-        }
-      }
-    }
-  }
-
   const setCalibriBoldInlineText = (cell, text) => {
     cell.setAttribute("t", "inlineStr");
     const isNode = xmlDoc.createElementNS(sheetData.namespaceURI, "is");
@@ -264,43 +268,64 @@ function forceHeaderElements(xmlDoc) {
     const tNode = xmlDoc.createElementNS(sheetData.namespaceURI, "t");
     tNode.textContent = text;
     rNode.appendChild(tNode);
+    
+    while (cell.firstChild) {
+      cell.removeChild(cell.firstChild);
+    }
+    
     isNode.appendChild(rNode);
     cell.appendChild(isNode);
   };
 
+  const rows = Array.from(sheetData.getElementsByTagName("row"));
+  
+  for (const row of rows) {
+    const rowNum = parseInt(row.getAttribute("r"), 10);
+    if (rowNum >= 1 && rowNum <= 17) {
+      // Filas 2 a 9 un poco más grandes (14), el resto ultra delgadas (6)
+      const hSize = rowNum <= 9 ? "14" : "6";
+      row.setAttribute("ht", hSize);
+      row.setAttribute("customHeight", "1");
+
+      const cells = Array.from(row.getElementsByTagName("c"));
+      for (const cell of cells) {
+        const ref = cell.getAttribute("r");
+        if (!ref) continue;
+        const decoded = decodeCell(ref);
+        
+        if (decoded.col >= 4) {
+          row.removeChild(cell);
+        }
+      }
+    }
+  }
+
   const leftConfigs = [
-    { row: 2, text: "REPORTE COLUMNARIO" },
+    { row: 2, text: "REPORTE COLUMNARIO" }, 
     { row: 3, text: "SHERWIN WILLIAMS COLOMBIA S.A.S." },
     { row: 4, text: "900.492.755-7" },
     { row: 6, text: "GTN COLUMNARIO" }
   ];
 
   for (const config of leftConfigs) {
-    const cell = findOrCreateCell(xmlDoc, config.row, 5);
+    const cell = findOrCreateCell(xmlDoc, config.row, 4);
     setCalibriBoldInlineText(cell, config.text);
   }
 
   const rightConfigs = [
-    { row: 2, label: "Fecha:", val: "28/07/2026 12:14:13 PM" },
+    { row: 2, label: "Fecha:", val: "28/07/2026 12:15:10 PM" },
     { row: 4, label: "Usuario:", val: "novacloud\\sol-dpreciado" },
     { row: 5, label: "Reporte:", val: "NOMPLCOL" },
     { row: 8, label: "Página:", val: "1" }
   ];
 
   for (const config of rightConfigs) {
-    const lblCell = findOrCreateCell(xmlDoc, config.row, 6);
+    const lblCell = findOrCreateCell(xmlDoc, config.row, 5);
     setCalibriBoldInlineText(lblCell, config.label);
 
-    const valCell = findOrCreateCell(xmlDoc, config.row, 7);
-    setCalibriBoldInlineText(valCell, config.val);
-  }
-
-  // Altura reducida y más compacta para las filas de la cabecera (2 a 8)
-  for (const row of rows) {
-    const rowNum = parseInt(row.getAttribute("r"), 10);
-    if (rowNum >= 2 && rowNum <= 8) {
-      row.setAttribute("ht", "14");
-      row.setAttribute("customHeight", "1");
+    if (config.val !== "") {
+      const valCell = findOrCreateCell(xmlDoc, config.row, 6);
+      setCalibriBoldInlineText(valCell, config.val);
     }
   }
 }
@@ -315,35 +340,18 @@ function adjustHeaderRowsHeight(xmlDoc) {
     const rowNum = parseInt(row.getAttribute("r"), 10);
 
     if (rowNum >= 10 && rowNum <= 17) {
-      row.setAttribute("ht", "8");
+      row.setAttribute("ht", "5"); // Altura ultra delgada para las filas de separación 10-17
       row.setAttribute("customHeight", "1");
     }
   }
 }
 
-function cleanEmptyDataColumns(xmlDoc) {
+function cleanEmptyDataColumns(xmlDoc, tableHeaderRow = 18) {
   const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
   if (!sheetData) return;
 
   const rows = Array.from(sheetData.getElementsByTagName("row"));
   if (rows.length === 0) return;
-
-  let tableHeaderRow = 18;
-
-  for (const row of rows) {
-    const rowNum = parseInt(row.getAttribute("r"), 10);
-    const cells = Array.from(row.getElementsByTagName("c"));
-    const textContent = cells.map((c) => c.textContent || "").join(" ");
-
-    if (
-      /Codigo|Nombre|Empleado|NO OPERA|Concepto|Cédula|Cedula/i.test(
-        textContent
-      )
-    ) {
-      tableHeaderRow = rowNum;
-      break;
-    }
-  }
 
   const activeCols = new Set();
 
@@ -379,7 +387,7 @@ function cleanEmptyDataColumns(xmlDoc) {
   const colMap = {};
 
   sortedCols.forEach((oldCol, index) => {
-    colMap[oldCol] = index + 1;
+    colMap[oldCol] = index + 2; 
   });
 
   for (const row of rows) {
@@ -497,6 +505,9 @@ function applyColumnWidths(xmlDoc) {
   }
 
   const colWidths = {};
+  
+  colWidths[1] = 2;
+
   const rows = Array.from(sheetData.getElementsByTagName("row"));
 
   for (const row of rows) {
@@ -507,9 +518,11 @@ function applyColumnWidths(xmlDoc) {
       if (!ref) continue;
 
       const { col } = decodeCell(ref);
+      if (col === 1) continue;
+
       const textLen = (cell.textContent || "").trim().length;
       
-      const minW = col === 5 ? 38 : (col === 6 ? 15 : (col === 7 ? 28 : 18));
+      const minW = col === 4 ? 38 : (col === 5 ? 15 : (col === 6 ? 28 : 18));
       const calculatedWidth = Math.min(Math.max(textLen + 6, minW), 45);
 
       if (!colWidths[col] || calculatedWidth > colWidths[col]) {
