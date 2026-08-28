@@ -1,13 +1,10 @@
 import JSZip from "jszip";
 
 /* ============================================================
-   HELPERS DE PARSEO / LECTURA (compartidos, para evitar
-   duplicación entre analyzeGTNFile y processExcelWithJSZip)
-   ============================================================ */
+    HELPERS DE PARSEO / LECTURA (compartidos, para evitar
+    duplicación entre analyzeGTNFile y processExcelWithJSZip)
+    ============================================================ */
 
-// FIX #6: valida que el XML se haya parseado correctamente y no
-// contenga un nodo <parsererror>. Antes se ignoraba silenciosamente
-// cualquier XML corrupto y el proceso seguía con un DOM vacío/roto.
 function parseXmlSafe(xmlText, context = "XML") {
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlText, "application/xml");
@@ -31,11 +28,6 @@ async function loadSharedStrings(zip) {
   return sharedStrings;
 }
 
-// FIX #7: ahora distingue explícitamente t="s" (shared string),
-// t="str" (resultado de fórmula, ya es texto), t="b" (booleano) y
-// t="n" / sin atributo (numérico). Antes solo se contemplaba "s" y
-// todo lo demás se trataba igual, lo que podía dar valores erróneos
-// para fórmulas y booleanos.
 function getCellRawText(cell, sharedStrings) {
   if (!cell) return "";
 
@@ -54,17 +46,10 @@ function getCellRawText(cell, sharedStrings) {
   } else if (t === "b") {
     val = val === "1" ? "VERDADERO" : "FALSO";
   }
-  // t === "str" (fórmula) y t === "n"/sin atributo (número) ya vienen
-  // como texto plano en <v>, no requieren transformación adicional aquí.
 
   return val;
 }
 
-// FIX #3: la auto-conversión a fecha ahora SOLO se aplica a celdas
-// genuinamente numéricas (sin atributo "t" o t="n"). Antes se aplicaba
-// también a shared strings / texto que simplemente "parecía" un número
-// en el rango 30000-60000 (ej. un salario o un consecutivo), lo que
-// los convertía incorrectamente en fechas.
 function getCellTextWithDateDetection(cell, sharedStrings) {
   if (!cell) return "";
   const t = cell.getAttribute("t");
@@ -84,14 +69,10 @@ function getCellTextWithDateDetection(cell, sharedStrings) {
   return val;
 }
 
-// FIX #8: lógica de detección de empresa/NIT/fecha extraída a una
-// única función compartida (antes estaba duplicada casi idéntica en
-// analyzeGTNFile y processExcelWithJSZip, con riesgo de que ambas
-// copias se desincronizaran).
 function detectMetadataFromSheet(xmlDoc, sharedStrings) {
   const sheetDataNode = xmlDoc.getElementsByTagName("sheetData")[0];
 
-  const result = { company: "", nit: "", dateTime: "" };
+  const result = { company: "", nit: "", dateTime: "", usuario: "" };
   if (!sheetDataNode) return result;
 
   const rows = Array.from(sheetDataNode.getElementsByTagName("row"));
@@ -121,7 +102,8 @@ function detectMetadataFromSheet(xmlDoc, sharedStrings) {
 
       if (!result.dateTime) {
         const matchDateTime =
-          txt.match(/\b\d{2}\/\d{2}\/\d{4}\b/) || txt.match(/\b\d{4}-\d{2}-\d{2}\b/);
+          txt.match(/\b\d{2}\/\d{2}\/\d{4}(?:\s+\d{1,2}:\d{2}:\d{2}\s*[ap]\.?\s*m\.?)?/i) ||
+          txt.match(/\b\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?/);
         if (matchDateTime) {
           result.dateTime = matchDateTime[0];
         } else if (/fecha/i.test(txt)) {
@@ -131,6 +113,21 @@ function detectMetadataFromSheet(xmlDoc, sharedStrings) {
           } else if (cIdx + 1 < cells.length) {
             const nextCellText = getCellTextWithDateDetection(cells[cIdx + 1], sharedStrings);
             if (nextCellText) result.dateTime = nextCellText;
+          }
+        }
+      }
+
+      if (!result.usuario) {
+        const userPatternMatch = txt.match(/\b[\w.-]+\\[\w.-]+\b/);
+        if (userPatternMatch) {
+          result.usuario = userPatternMatch[0];
+        } else if (/usuario/i.test(txt)) {
+          const cleanUser = txt.replace(/usuario[:\s]*/gi, "").trim();
+          if (cleanUser.length >= 3) {
+            result.usuario = cleanUser;
+          } else if (cIdx + 1 < cells.length) {
+            const nextCellText = getCellTextWithDateDetection(cells[cIdx + 1], sharedStrings);
+            if (nextCellText) result.usuario = nextCellText;
           }
         }
       }
@@ -151,28 +148,41 @@ function detectMetadataFromSheet(xmlDoc, sharedStrings) {
   return result;
 }
 
-// Detecta en qué fila empieza la tabla real de datos (encabezados
-// como "Codigo", "Nombre", "Cédula", etc.)
 function detectTableHeaderRow(xmlDoc, sharedStrings, defaultRow = 18) {
   const sheetDataNode = xmlDoc.getElementsByTagName("sheetData")[0];
-  if (!sheetDataNode) return defaultRow;
+  if (!sheetDataNode) return { row: defaultRow, detected: false };
 
   const rows = Array.from(sheetDataNode.getElementsByTagName("row"));
   for (const row of rows) {
     const rowNum = parseInt(row.getAttribute("r"), 10);
-    const cells = Array.from(row.getElementsByTagName("c"));
-    const textContent = cells.map((c) => getCellRawText(c, sharedStrings)).join(" ");
+    if (rowNum < 10) continue;
 
-    if (/Codigo|Nombre|Empleado|NO OPERA|Concepto|Cédula|Cedula/i.test(textContent)) {
-      return rowNum;
+    const cells = Array.from(row.getElementsByTagName("c"));
+
+    let textCellsCount = 0;
+    let rowTextCombined = "";
+
+    for (const cell of cells) {
+      const txt = getCellRawText(cell, sharedStrings).trim();
+      if (txt.length > 0) {
+        textCellsCount++;
+        rowTextCombined += " " + txt;
+      }
+    }
+
+    const isMainHeader = textCellsCount >= 2 &&
+      /(Codigo|C[ée]dula|Nombre|Empleado|Trabajador|Documento|Doc|Identificaci[oó]n|Concepto|Devengado|Deducido|Neto|Deveng|Deduc|Aport|Total|Incap|Prestac|No\s*opera)/i.test(rowTextCombined);
+
+    if (isMainHeader) {
+      return { row: rowNum, detected: true };
     }
   }
-  return defaultRow;
+  return { row: defaultRow, detected: false };
 }
 
 /* ============================================================
-   API PÚBLICA
-   ============================================================ */
+    API PÚBLICA
+    ============================================================ */
 
 export const analyzeGTNFile = async (file) => {
   const arrayBuffer = await file.arrayBuffer();
@@ -231,22 +241,19 @@ export const processExcelWithJSZip = async (file) => {
 
   const sharedStrings = await loadSharedStrings(zip);
 
+  await ensureCenteredHeaderStyle(zip);
+  await ensureCenterContinuousStyle(zip);
+
   const sheetFiles = Object.keys(zip.files).filter((name) =>
     /^xl\/worksheets\/sheet\d+\.xml$/i.test(name)
   );
 
   let totalProcessed = 0;
 
-  // FIX #2: PRIMERA PASADA -> se detectan los metadatos globales
-  // (empresa / NIT / fecha) recorriendo TODAS las hojas ANTES de
-  // modificar nada. Antes se iba llenando "globalCompany/Nit/DateTime"
-  // hoja por hoja mientras se procesaba y modificaba cada hoja en el
-  // mismo loop, así que si el dato solo estaba en la Hoja 2, la Hoja 1
-  // ya se escribía con "EMPRESA DESCONOCIDA" y quedaba inconsistente
-  // con el resto del archivo.
   let globalCompany = "";
   let globalNit = "";
   let globalDateTime = "";
+  let globalUsuario = "";
 
   const parsedSheets = [];
 
@@ -258,16 +265,25 @@ export const processExcelWithJSZip = async (file) => {
     if (!globalCompany && meta.company) globalCompany = meta.company;
     if (!globalNit && meta.nit) globalNit = meta.nit;
     if (!globalDateTime && meta.dateTime) globalDateTime = meta.dateTime;
+    if (!globalUsuario && meta.usuario) globalUsuario = meta.usuario;
 
-    const tableHeaderRow = detectTableHeaderRow(xmlDoc, sharedStrings, 18);
+    const headerDetection = detectTableHeaderRow(xmlDoc, sharedStrings, 18);
+    const tableHeaderRow = headerDetection.row;
+    const tableHeaderDetected = headerDetection.detected;
 
-    parsedSheets.push({ sheetFile, xmlDoc, tableHeaderRow });
+    parsedSheets.push({ sheetFile, xmlDoc, tableHeaderRow, tableHeaderDetected });
   }
 
-  // SEGUNDA PASADA -> ahora sí se modifica cada hoja, ya con los
-  // metadatos globales completos y consistentes en todas las hojas.
-  for (const { sheetFile, xmlDoc, tableHeaderRow } of parsedSheets) {
+  for (const { sheetFile, xmlDoc, tableHeaderRow, tableHeaderDetected } of parsedSheets) {
     const mergeCellsNode = xmlDoc.getElementsByTagName("mergeCells")[0];
+
+    // Grupos de encabezado (categorías tipo DEVENGO/DEDUCCION/NO OPERA, o
+    // cualquier otro nombre/cantidad) detectados a partir de los propios
+    // mergeCell del archivo, sin depender de texto ni cantidad fija.
+    // Se usan luego en cleanEmptyDataColumns para reubicar la etiqueta de
+    // la categoría si su columna ancla original queda vacía y se elimina,
+    // pero otras columnas del mismo grupo sí sobreviven.
+    const headerGroups = [];
 
     if (mergeCellsNode) {
       const mergeCells = Array.from(mergeCellsNode.getElementsByTagName("mergeCell"));
@@ -282,6 +298,10 @@ export const processExcelWithJSZip = async (file) => {
         const start = decodeCell(parts[0]);
         const end = decodeCell(parts[1]);
 
+        if (end.col > start.col && Math.abs(start.row - tableHeaderRow) <= 2) {
+          headerGroups.push({ row: start.row, startCol: start.col, endCol: end.col });
+        }
+
         const newRefStart = `${numberToColumn(start.col)}${start.row}`;
         const newRefEnd = `${numberToColumn(end.col)}${end.row}`;
         mergeCell.setAttribute("ref", `${newRefStart}:${newRefEnd}`);
@@ -289,18 +309,7 @@ export const processExcelWithJSZip = async (file) => {
         const sourceCell = findOrCreateCell(xmlDoc, start.row, start.col);
         if (!sourceCell) continue;
 
-        const cellText = getCellRawText(sourceCell, sharedStrings);
-
-        const isHeaderCategoryRow =
-          start.row <= 12 && /Deveng|Deduc|Aport|Concept|Total|Incap|Prestac/i.test(cellText);
-
-        const isHorizontalHeaderMerge =
-          start.row === end.row && (isHeaderCategoryRow || cellText.length > 0);
-
-        const targetCol = isHorizontalHeaderMerge
-          ? Math.floor((start.col + end.col) / 2)
-          : start.col;
-
+        const targetCol = start.col;
         const contentClone = sourceCell.cloneNode(true);
 
         for (let r = start.row; r <= end.row; r++) {
@@ -328,19 +337,23 @@ export const processExcelWithJSZip = async (file) => {
       mergeCellsNode.parentNode.removeChild(mergeCellsNode);
     }
 
-    // Se inyectan los valores globales (ya completos gracias a la
-    // primera pasada) en lugar de los individuales por hoja.
-    // FIX #1: se pasa tableHeaderRow para no borrar los encabezados
-    // reales de la tabla de datos si esta empieza antes de la fila 18.
     forceHeaderElements(
       xmlDoc,
+      sharedStrings,
       globalCompany,
       globalNit,
       globalDateTime,
-      tableHeaderRow
+      globalUsuario,
+      tableHeaderRow,
+      tableHeaderDetected
     );
 
-    cleanEmptyDataColumns(xmlDoc, tableHeaderRow);
+    const resolvedGroups = cleanEmptyDataColumns(xmlDoc, sharedStrings, tableHeaderRow, headerGroups);
+
+    applyCenteredHeadersToTable(xmlDoc, tableHeaderRow, sharedStrings);
+
+    applyCenterContinuousToHeaderGroups(xmlDoc, resolvedGroups, zip.__centerContinuousStyleIndex);
+
     adjustHeaderRowsHeight(xmlDoc);
     applyColumnWidths(xmlDoc, sharedStrings);
 
@@ -360,6 +373,9 @@ export const processExcelWithJSZip = async (file) => {
     fecha: globalDateTime
       ? globalDateTime.replace(/^fecha[:\s]*/i, "").trim()
       : "FECHA NO ENCONTRADA",
+    usuario: globalUsuario
+      ? globalUsuario.replace(/^usuario[:\s]*/i, "").trim()
+      : "novacloud\\sol-dpreciado",
   };
 
   return zip;
@@ -395,16 +411,187 @@ export const downloadProcessedExcel = async (zip, originalFileName) => {
 };
 
 /* ============================================================
-   FUNCIONES INTERNAS
-   ============================================================ */
+    FUNCIONES INTERNAS ACTUALIZADAS
+    ============================================================ */
 
-// FIX #4: antes se reposicionaban TODOS los <xdr:twoCellAnchor> a las
-// mismas coordenadas (1,1)-(2,5), lo que hacía que si había más de un
-// drawing/imagen en la hoja, todos quedaran apilados exactamente en el
-// mismo lugar. Ahora solo se reposiciona el primero (se asume que es
-// el logo de encabezado); los demás se dejan intactos para no
-// superponerlos. Si tu caso de uso siempre tiene una sola imagen por
-// hoja esto no cambia el comportamiento observable.
+async function ensureCenteredHeaderStyle(zip) {
+  const stylesPath = "xl/styles.xml";
+  if (!zip.files[stylesPath]) return;
+
+  const stylesText = await zip.files[stylesPath].async("text");
+  const stylesDoc = parseXmlSafe(stylesText, stylesPath);
+
+  let cellXfs = stylesDoc.getElementsByTagName("cellXfs")[0];
+  let centeredStyleIndex = -1;
+  const xfs = stylesDoc.getElementsByTagName("xf");
+
+  for (let i = 0; i < xfs.length; i++) {
+    const align = xfs[i].getElementsByTagName("alignment")[0];
+    if (align && align.getAttribute("horizontal") === "center") {
+      centeredStyleIndex = i;
+      break;
+    }
+  }
+
+  if (centeredStyleIndex === -1 && cellXfs) {
+    const newXf = stylesDoc.createElementNS(cellXfs.namespaceURI, "xf");
+    newXf.setAttribute("numFmtId", "0");
+    newXf.setAttribute("fontId", "0");
+    newXf.setAttribute("fillId", "0");
+    newXf.setAttribute("borderId", "0");
+    newXf.setAttribute("xfId", "0");
+    newXf.setAttribute("applyAlignment", "1");
+
+    const newAlignment = stylesDoc.createElementNS(cellXfs.namespaceURI, "alignment");
+    newAlignment.setAttribute("horizontal", "center");
+    newAlignment.setAttribute("vertical", "center");
+    newXf.appendChild(newAlignment);
+
+    cellXfs.appendChild(newXf);
+    centeredStyleIndex = cellXfs.getElementsByTagName("xf").length - 1;
+    cellXfs.setAttribute("count", centeredStyleIndex + 1);
+  }
+
+  zip.__centeredStyleIndex = centeredStyleIndex !== -1 ? centeredStyleIndex : 1;
+
+  const serializer = new XMLSerializer();
+  zip.file(stylesPath, serializer.serializeToString(stylesDoc));
+}
+
+/**
+ * Crea (o reutiliza si ya existe) un estilo de celda con alineación
+ * horizontal "centerContinuous" ("centrar en la selección" de Excel).
+ * A diferencia de "center", este estilo hace que el texto de la celda
+ * se vea centrado visualmente a lo largo de todas las celdas vecinas
+ * vacías que compartan el mismo estilo — sin necesidad de volver a
+ * combinar celdas. Es justo lo que necesitamos para que cada categoría
+ * (DEVENGO/DEDUCCION/NO OPERA o las que sean) se vea centrada sobre sus
+ * columnas de datos aunque ya no estén combinadas.
+ */
+async function ensureCenterContinuousStyle(zip) {
+  const stylesPath = "xl/styles.xml";
+  if (!zip.files[stylesPath]) return;
+
+  const stylesText = await zip.files[stylesPath].async("text");
+  const stylesDoc = parseXmlSafe(stylesText, stylesPath);
+
+  const cellXfs = stylesDoc.getElementsByTagName("cellXfs")[0];
+  let centerContinuousIndex = -1;
+  const xfs = stylesDoc.getElementsByTagName("xf");
+
+  for (let i = 0; i < xfs.length; i++) {
+    const align = xfs[i].getElementsByTagName("alignment")[0];
+    if (align && align.getAttribute("horizontal") === "centerContinuous") {
+      centerContinuousIndex = i;
+      break;
+    }
+  }
+
+  if (centerContinuousIndex === -1 && cellXfs) {
+    // Reutiliza fuente/relleno/borde del MISMO estilo gris que ya usa
+    // applyCenteredHeadersToTable (índice "1"), para que la categoría
+    // se vea igual de gris que el resto del encabezado — solo cambia
+    // la alineación horizontal a "centerContinuous".
+    // OJO: el índice "1" que usan las celdas (atributo s="1") se refiere
+    // a la posición dentro de <cellXfs>, no a todos los <xf> del archivo
+    // (que también incluyen <cellStyleXfs>, que va antes). Por eso hay
+    // que tomar el xf de referencia de cellXfs directamente.
+    const cellXfsList = cellXfs.getElementsByTagName("xf");
+    const referenceXf = cellXfsList[1] || null;
+
+    const newXf = stylesDoc.createElementNS(cellXfs.namespaceURI, "xf");
+    newXf.setAttribute("numFmtId", referenceXf ? referenceXf.getAttribute("numFmtId") || "0" : "0");
+    newXf.setAttribute("fontId", referenceXf ? referenceXf.getAttribute("fontId") || "0" : "0");
+    newXf.setAttribute("fillId", referenceXf ? referenceXf.getAttribute("fillId") || "0" : "0");
+    newXf.setAttribute("borderId", referenceXf ? referenceXf.getAttribute("borderId") || "0" : "0");
+    newXf.setAttribute("xfId", "0");
+    if (referenceXf && referenceXf.getAttribute("applyFont")) newXf.setAttribute("applyFont", referenceXf.getAttribute("applyFont"));
+    if (referenceXf && referenceXf.getAttribute("applyFill")) newXf.setAttribute("applyFill", referenceXf.getAttribute("applyFill"));
+    if (referenceXf && referenceXf.getAttribute("applyBorder")) newXf.setAttribute("applyBorder", referenceXf.getAttribute("applyBorder"));
+    newXf.setAttribute("applyAlignment", "1");
+
+    const referenceAlignment = referenceXf ? referenceXf.getElementsByTagName("alignment")[0] : null;
+
+    const newAlignment = stylesDoc.createElementNS(cellXfs.namespaceURI, "alignment");
+    newAlignment.setAttribute("horizontal", "centerContinuous");
+    newAlignment.setAttribute("vertical", referenceAlignment ? referenceAlignment.getAttribute("vertical") || "center" : "center");
+    if (referenceAlignment && referenceAlignment.getAttribute("wrapText")) {
+      newAlignment.setAttribute("wrapText", referenceAlignment.getAttribute("wrapText"));
+    }
+    if (referenceAlignment && referenceAlignment.getAttribute("readingOrder")) {
+      newAlignment.setAttribute("readingOrder", referenceAlignment.getAttribute("readingOrder"));
+    }
+    newXf.appendChild(newAlignment);
+
+    cellXfs.appendChild(newXf);
+    centerContinuousIndex = cellXfsList.length - 1;
+    cellXfs.setAttribute("count", centerContinuousIndex + 1);
+  }
+
+  zip.__centerContinuousStyleIndex = centerContinuousIndex !== -1 ? centerContinuousIndex : null;
+
+  const serializer = new XMLSerializer();
+  zip.file(stylesPath, serializer.serializeToString(stylesDoc));
+}
+
+/**
+ * Aplica el estilo "centerContinuous" a las columnas que le quedaron a cada
+ * grupo de encabezado (categoría) DESPUÉS de eliminar columnas vacías y
+ * renumerar. Se ejecuta después de applyCenteredHeadersToTable a propósito,
+ * para que el centrado-a-lo-largo pise el centrado simple que esa función
+ * ya aplicó sobre esas mismas celdas.
+ */
+function applyCenterContinuousToHeaderGroups(xmlDoc, resolvedGroups, styleIndex) {
+  if (!resolvedGroups || resolvedGroups.length === 0) return;
+  if (styleIndex === undefined || styleIndex === null) return;
+
+  for (const group of resolvedGroups) {
+    if (group.endCol <= group.startCol) continue; // una sola columna no necesita "centrar a lo largo"
+
+    for (let c = group.startCol; c <= group.endCol; c++) {
+      const cell = findOrCreateCell(xmlDoc, group.row, c);
+      if (cell) {
+        cell.setAttribute("s", String(styleIndex));
+      }
+    }
+  }
+}
+
+function applyCenteredHeadersToTable(xmlDoc, tableHeaderRow, sharedStrings) {
+  const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
+  if (!sheetData) return;
+
+  const rows = Array.from(sheetData.getElementsByTagName("row"));
+  for (const row of rows) {
+    const rowNum = parseInt(row.getAttribute("r"), 10);
+
+    const isTableHeader = rowNum === tableHeaderRow;
+    const isCategoryHeader = rowNum >= tableHeaderRow - 2 && rowNum < tableHeaderRow;
+
+    if (isTableHeader || isCategoryHeader) {
+      const cells = Array.from(row.getElementsByTagName("c"));
+      for (const cell of cells) {
+        const ref = cell.getAttribute("r");
+        if (!ref) continue;
+        const { col } = decodeCell(ref);
+
+        if (col <= 1) continue;
+
+        if (isTableHeader) {
+          cell.setAttribute("s", "1");
+        } else if (isCategoryHeader) {
+          const text = getCellRawText(cell, sharedStrings).trim();
+          // Mantiene cada categoría superior exactamente en su celda individual separada,
+          // aplicándole el estilo centrado sin forzar agrupaciones automáticas de ancho.
+          if (text.length > 0) {
+            cell.setAttribute("s", "1");
+          }
+        }
+      }
+    }
+  }
+}
+
 async function adjustDrawings(zip) {
   const drawingFiles = Object.keys(zip.files).filter((name) =>
     /^xl\/drawings\/drawing\d+\.xml$/i.test(name)
@@ -421,7 +608,7 @@ async function adjustDrawings(zip) {
     const twoCellAnchors = Array.from(xmlDoc.getElementsByTagName("xdr:twoCellAnchor"));
 
     twoCellAnchors.forEach((anchor, idx) => {
-      if (idx > 0) return; // solo se reposiciona el primer drawing
+      if (idx > 0) return;
 
       const fromNode = anchor.getElementsByTagName("xdr:from")[0];
       const toNode = anchor.getElementsByTagName("xdr:to")[0];
@@ -460,13 +647,16 @@ function copyCellContent(sourceCell, targetCell) {
   }
 }
 
-// FIX #1: ahora recibe tableHeaderRow y limita el borrado de celdas
-// (col >= 4, filas 1-17) para que nunca alcance ni sobrepase la fila
-// donde realmente empieza la tabla de datos. Antes, si "Codigo" /
-// "Nombre" / "Cédula" aparecían, por ejemplo, en la fila 12, esta
-// función igual barría columnas >= 4 hasta la fila 17 y borraba esos
-// encabezados reales antes de que cleanEmptyDataColumns los usara.
-function forceHeaderElements(xmlDoc, globalCompany, globalNit, globalDateTime, tableHeaderRow) {
+function forceHeaderElements(
+  xmlDoc,
+  sharedStrings,
+  globalCompany,
+  globalNit,
+  globalDateTime,
+  globalUsuario,
+  tableHeaderRow,
+  tableHeaderDetected
+) {
   const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
   if (!sheetData) return;
 
@@ -507,10 +697,7 @@ function forceHeaderElements(xmlDoc, globalCompany, globalNit, globalDateTime, t
       row.setAttribute("ht", hSize);
       row.setAttribute("customHeight", "1");
 
-      // Solo se limpian columnas >= 4 hasta safeLimitRow (nunca hasta
-      // o más allá de tableHeaderRow), para no borrar los encabezados
-      // reales de la tabla si esta arranca antes de la fila 17.
-      if (rowNum <= safeLimitRow) {
+      if (tableHeaderDetected && rowNum <= safeLimitRow) {
         const cells = Array.from(row.getElementsByTagName("c"));
         for (const cell of cells) {
           const ref = cell.getAttribute("r");
@@ -518,7 +705,15 @@ function forceHeaderElements(xmlDoc, globalCompany, globalNit, globalDateTime, t
           const decoded = decodeCell(ref);
 
           if (decoded.col >= 4) {
-            row.removeChild(cell);
+            const cellText = getCellRawText(cell, sharedStrings);
+            const looksLikeRealTableHeader =
+              /Codigo|C[ée]dula|Nombre|Empleado|Trabajador|Documento|Doc|Identificaci[oó]n|Concepto|Devengado|Deducido|Neto|Deveng|Deduc|Aport|Total|Incap|Prestac|No\s*opera/i.test(
+                cellText
+              );
+
+            if (!looksLikeRealTableHeader) {
+              row.removeChild(cell);
+            }
           }
         }
       }
@@ -539,6 +734,10 @@ function forceHeaderElements(xmlDoc, globalCompany, globalNit, globalDateTime, t
     ).padStart(2, "0")}/${today.getFullYear()}`;
   }
 
+  const usuarioValue = globalUsuario
+    ? String(globalUsuario).replace(/^usuario[:\s]*/i, "").trim()
+    : "novacloud\\sol-dpreciado";
+
   const leftConfigs = [
     { row: 2, text: "REPORTE COLUMNARIO" },
     { row: 3, text: companyName },
@@ -553,7 +752,7 @@ function forceHeaderElements(xmlDoc, globalCompany, globalNit, globalDateTime, t
 
   const rightConfigs = [
     { row: 2, label: "Fecha:", val: dateTimeValue },
-    { row: 4, label: "Usuario:", val: "novacloud\\sol-dpreciado" },
+    { row: 4, label: "Usuario:", val: usuarioValue },
     { row: 5, label: "Reporte:", val: "NOMPLCOL" },
     { row: 8, label: "Página:", val: "1" },
   ];
@@ -615,15 +814,82 @@ function adjustHeaderRowsHeight(xmlDoc) {
   }
 }
 
-function cleanEmptyDataColumns(xmlDoc, tableHeaderRow = 18) {
+/**
+ * Reubica la etiqueta de cada grupo de encabezado (categoría) cuando su
+ * columna ancla original (la primera del rango combinado) va a ser
+ * eliminada por estar vacía, pero otras columnas del mismo grupo sí
+ * sobreviven. No depende del texto ni de la cantidad de categorías: usa
+ * únicamente los rangos capturados de los mergeCell originales.
+ *
+ * Debe llamarse ANTES de que se borren/renumeren las celdas, usando el
+ * mismo criterio de "columna activa" que luego construye colMap.
+ */
+function realignHeaderGroupLabels(xmlDoc, headerGroups, activeCols) {
+  if (!headerGroups || headerGroups.length === 0) return;
+
+  for (const group of headerGroups) {
+    const survivors = [];
+    for (let c = group.startCol; c <= group.endCol; c++) {
+      if (activeCols.has(c)) survivors.push(c);
+    }
+
+    if (survivors.length === 0) continue; // toda la categoría desapareció, nada que reubicar
+
+    const newAnchorCol = Math.min(...survivors);
+    if (newAnchorCol === group.startCol) continue; // el ancla original ya sobrevive, no hay nada que mover
+
+    const oldAnchorCell = findOrCreateCell(xmlDoc, group.row, group.startCol);
+    const newAnchorCell = findOrCreateCell(xmlDoc, group.row, newAnchorCol);
+    if (!oldAnchorCell || !newAnchorCell) continue;
+
+    while (newAnchorCell.firstChild) {
+      newAnchorCell.removeChild(newAnchorCell.firstChild);
+    }
+    if (oldAnchorCell.hasAttribute("t")) {
+      newAnchorCell.setAttribute("t", oldAnchorCell.getAttribute("t"));
+    } else {
+      newAnchorCell.removeAttribute("t");
+    }
+    const childNodes = Array.from(oldAnchorCell.childNodes);
+    for (const child of childNodes) {
+      newAnchorCell.appendChild(child.cloneNode(true));
+    }
+
+    while (oldAnchorCell.firstChild) {
+      oldAnchorCell.removeChild(oldAnchorCell.firstChild);
+    }
+    oldAnchorCell.removeAttribute("t");
+  }
+}
+
+/**
+ * Elimina las columnas de datos vacías y re-numera las columnas restantes.
+ *
+ * FIX: las cabeceras de categoría (Apellido 2 / DEVENGO / DEDUCCION / NO OPERA)
+ * viven 2 filas por encima de tableHeaderRow (ver applyCenteredHeadersToTable).
+ * Antes, el remapeo de columnas solo se aplicaba a partir de tableHeaderRow,
+ * así que esas filas de categoría nunca se re-numeraban cuando se eliminaban
+ * columnas vacías más abajo, y quedaban desalineadas respecto a las columnas
+ * reales de la tabla. Ahora se remapean también, usando el mismo colMap.
+ *
+ * FIX 2: además, si la columna ancla de un grupo de categoría (headerGroups)
+ * queda vacía y se elimina, pero otras columnas de ese mismo grupo sobreviven,
+ * la etiqueta de la categoría se reubica en la nueva primera columna viva del
+ * grupo antes de calcular colMap, para que no desaparezca ni quede
+ * desalineada sin importar cuántas categorías tenga la tabla ni cómo se llamen.
+ */
+function cleanEmptyDataColumns(xmlDoc, sharedStrings, tableHeaderRow = 18, headerGroups = []) {
   const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
-  if (!sheetData) return;
+  if (!sheetData) return [];
 
   const rows = Array.from(sheetData.getElementsByTagName("row"));
-  if (rows.length === 0) return;
+  if (rows.length === 0) return [];
+
+  const categoryHeaderStartRow = tableHeaderRow - 2;
 
   const activeCols = new Set();
 
+  // La detección de columnas activas se sigue basando solo en datos + fila de tabla.
   for (const row of rows) {
     const rowNum = parseInt(row.getAttribute("r"), 10);
     if (rowNum < tableHeaderRow) continue;
@@ -635,20 +901,22 @@ function cleanEmptyDataColumns(xmlDoc, tableHeaderRow = 18) {
       if (!ref) continue;
 
       const { col } = decodeCell(ref);
-      const valueNode = cell.getElementsByTagName("v")[0];
-      const inlineStrNode = cell.getElementsByTagName("is")[0];
+      if (col < 2) continue;
 
-      const hasValue = valueNode && valueNode.textContent.trim().length > 0;
-      const hasInlineString = inlineStrNode && inlineStrNode.textContent.trim().length > 0;
-      const hasDirectText = cell.textContent && cell.textContent.trim().length > 0;
+      const text = getCellRawText(cell, sharedStrings);
+      const cleanText = text ? text.trim() : "";
 
-      if (hasValue || hasInlineString || hasDirectText) {
+      if (cleanText.length > 0) {
         activeCols.add(col);
       }
     }
   }
 
-  if (activeCols.size === 0) return;
+  if (activeCols.size === 0) {
+    for (let c = 2; c <= 30; c++) activeCols.add(c);
+  }
+
+  realignHeaderGroupLabels(xmlDoc, headerGroups, activeCols);
 
   const sortedCols = Array.from(activeCols).sort((a, b) => a - b);
   const colMap = {};
@@ -657,9 +925,30 @@ function cleanEmptyDataColumns(xmlDoc, tableHeaderRow = 18) {
     colMap[oldCol] = index + 2;
   });
 
+  // Traduce cada grupo de encabezado (categoría) a su rango de columnas YA
+  // renumerado, para que quien llame pueda aplicarle el estilo "centrar en
+  // la selección" sobre las columnas reales que le quedaron, sin importar
+  // cuántas categorías haya ni cuántas columnas perdió cada una.
+  const resolvedGroups = [];
+  for (const group of headerGroups) {
+    const newCols = [];
+    for (let c = group.startCol; c <= group.endCol; c++) {
+      if (colMap[c]) newCols.push(colMap[c]);
+    }
+    if (newCols.length > 0) {
+      resolvedGroups.push({
+        row: group.row,
+        startCol: Math.min(...newCols),
+        endCol: Math.max(...newCols),
+      });
+    }
+  }
+
+  // El remapeo/limpieza ahora arranca en categoryHeaderStartRow, no en tableHeaderRow,
+  // para que las etiquetas de categoría se muevan junto con sus columnas de datos.
   for (const row of rows) {
     const rowNum = parseInt(row.getAttribute("r"), 10);
-    if (rowNum < tableHeaderRow) continue;
+    if (rowNum < categoryHeaderStartRow) continue;
 
     const cells = Array.from(row.getElementsByTagName("c"));
 
@@ -668,8 +957,9 @@ function cleanEmptyDataColumns(xmlDoc, tableHeaderRow = 18) {
       if (!ref) continue;
 
       const { col } = decodeCell(ref);
+      if (col < 2) continue;
 
-      if (!activeCols.has(col)) {
+      if (!colMap[col]) {
         row.removeChild(cell);
       } else {
         const newCol = colMap[col];
@@ -677,7 +967,20 @@ function cleanEmptyDataColumns(xmlDoc, tableHeaderRow = 18) {
         cell.setAttribute("r", newRef);
       }
     }
+
+    const updatedCells = Array.from(row.getElementsByTagName("c"));
+    updatedCells.sort((a, b) => {
+      const colA = decodeCell(a.getAttribute("r")).col;
+      const colB = decodeCell(b.getAttribute("r")).col;
+      return colA - colB;
+    });
+
+    for (const cell of updatedCells) {
+      row.appendChild(cell);
+    }
   }
+
+  return resolvedGroups;
 }
 
 function columnToNumber(column) {
@@ -760,11 +1063,6 @@ function findOrCreateCell(xmlDoc, rowNum, colNum) {
   return newCell;
 }
 
-// FIX #5: en lugar de construir un string HTML y asignarlo con
-// colsNode.innerHTML (poco fiable sobre nodos XML, ya que innerHTML
-// no está garantizado sobre documentos application/xml en todos los
-// entornos), ahora se limpian y crean los nodos <col> con
-// createElementNS/setAttribute, igual que el resto del archivo.
 function applyColumnWidths(xmlDoc, sharedStrings) {
   const worksheet = xmlDoc.getElementsByTagName("worksheet")[0];
   const sheetData = xmlDoc.getElementsByTagName("sheetData")[0];
@@ -795,11 +1093,6 @@ function applyColumnWidths(xmlDoc, sharedStrings) {
       const { col } = decodeCell(ref);
       if (col === 1) continue;
 
-      // FIX #3 (aplicado también aquí): se usa getCellRawText (sin
-      // conversión de número a fecha) para calcular el ancho de
-      // columna, así un salario o consecutivo entre 30000-60000 ya
-      // no infla artificialmente el ancho por convertirse en texto
-      // de fecha.
       const textLen = getCellRawText(cell, sharedStrings).length;
 
       const minW = col === 4 ? 38 : col === 5 ? 15 : col === 6 ? 28 : 18;
