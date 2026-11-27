@@ -286,7 +286,7 @@ function App() {
         {/* TITULO */}
         <div className="text-center mb-6">
           <h2 className="text-3xl md:text-4xl font-bold">
-            Automatizador de Excel GTN
+            Descombinador de celdas Excel 
           </h2>
           <p className="mt-3 text-slate-500 max-w-2xl mx-auto">
             Carga tus archivos de Costos y Provisiones, Consolidado,
