@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import * as XLSX from "xlsx";
 
 import {
@@ -27,6 +27,12 @@ import logoImage from "./assets/logo.jpeg";
 
 import "./App.css";
 
+/* Etiquetas legibles del tipo de reporte detectado */
+const REPORT_TYPE_LABELS = {
+  gtn: "Columnario GTN",
+  generic: "Reporte NOM (formato libre)",
+};
+
 function App() {
   /* =========================================================
       ESTADOS
@@ -40,6 +46,8 @@ function App() {
   const [isDragging, setIsDragging] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [previewWorkbook, setPreviewWorkbook] = useState(null);
+  // "auto" = detecta el tipo; "gtn" = fuerza columnario GTN; "generic" = fuerza reporte NOM
+  const [reportMode, setReportMode] = useState("auto");
 
   /* =========================================================
       VALIDAR ARCHIVO
@@ -78,6 +86,7 @@ function App() {
     setFileInfo(null);
     setProcessedZip(null);
     setPreviewWorkbook(null);
+    setReportMode("auto");
 
     try {
       const info = await analyzeGTNFile(selectedFile);
@@ -165,7 +174,7 @@ function App() {
     try {
       await new Promise((resolve) => setTimeout(resolve, 400));
 
-      const result = await processExcelWithJSZip(file);
+      const result = await processExcelWithJSZip(file, { mode: reportMode });
       setProcessedZip(result);
 
       const processedArrayBuffer = await result.generateAsync({
@@ -221,6 +230,7 @@ function App() {
     setStatus("idle");
     setErrorMessage("");
     setIsDragging(false);
+    setReportMode("auto");
   };
 
   /* =========================================================
@@ -279,8 +289,9 @@ function App() {
             Automatizador de Excel GTN
           </h2>
           <p className="mt-3 text-slate-500 max-w-2xl mx-auto">
-            Carga tus archivos de Costos y Provisiones, Consolidado o
-            Columnarios para descombinar automáticamente las celdas.
+            Carga tus archivos de Costos y Provisiones, Consolidado,
+            Columnarios o reportes NOM (libro de vacaciones, consolidado de
+            prestaciones, etc.) para descombinar automáticamente las celdas.
           </p>
         </div>
 
@@ -308,10 +319,13 @@ function App() {
                 <strong>1.</strong> Carga el archivo Excel.
               </p>
               <p className="mb-2">
-                <strong>2.</strong> La aplicación detectará las celdas combinadas.
+                <strong>2.</strong> La aplicación detectará las celdas
+                combinadas y el tipo de archivo (columnario GTN o reporte NOM).
               </p>
               <p className="mb-2">
-                <strong>3.</strong> Presiona "Procesar y descombinar Excel".
+                <strong>3.</strong> Si el tipo detectado no es el correcto,
+                cámbialo en "Tipo de archivo". Luego presiona "Procesar y
+                descombinar Excel".
               </p>
               <p>
                 <strong>4.</strong> Revisa la vista previa y descarga el Excel corregido.
@@ -438,6 +452,41 @@ function App() {
                   {fileInfo.sheetNames.length} hoja(s). Haz clic en procesar
                   para descombinarlas.
                 </p>
+                <p className="text-sm text-slate-600 mt-2">
+                  Tipo detectado:{" "}
+                  <strong>
+                    {REPORT_TYPE_LABELS[fileInfo.reportType] ||
+                      fileInfo.reportType}
+                  </strong>
+                  {fileInfo.reportCode ? ` (${fileInfo.reportCode})` : ""}
+                </p>
+              </div>
+
+              {/* TIPO DE ARCHIVO */}
+              <div className="mb-6">
+                <label
+                  htmlFor="report-mode"
+                  className="block text-sm font-semibold text-slate-700 mb-2"
+                >
+                  Tipo de archivo
+                </label>
+                <select
+                  id="report-mode"
+                  value={reportMode}
+                  onChange={(e) => setReportMode(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
+                >
+                  <option value="auto">
+                    Automático (detectado:{" "}
+                    {REPORT_TYPE_LABELS[fileInfo.reportType] ||
+                      fileInfo.reportType}
+                    )
+                  </option>
+                  <option value="gtn">Columnario GTN (flujo original)</option>
+                  <option value="generic">
+                    Reporte NOM / formato libre (NOM714, NOM1571, ...)
+                  </option>
+                </select>
               </div>
 
               <button
@@ -479,48 +528,7 @@ function App() {
 
               {/* VISTA PREVIA TABLA DE RESULTADOS */}
               {previewWorkbook && previewWorkbook.SheetNames.length > 0 && (
-                <div className="mb-6 border border-slate-200 rounded-xl overflow-hidden bg-white">
-                  <div className="p-4 bg-slate-100 font-semibold border-b border-slate-200 text-slate-700 flex items-center gap-2">
-                    <Table className="w-5 h-5 text-blue-600" />
-                    <span>Vista previa de datos procesados (Hoja: {previewWorkbook.SheetNames[0]})</span>
-                  </div>
-                  <div className="overflow-x-auto max-h-80">
-                    <table className="w-full text-left text-xs text-slate-700 border-collapse">
-                      <tbody>
-                        {(() => {
-                          const firstSheetName = previewWorkbook.SheetNames[0];
-                          const worksheet = previewWorkbook.Sheets[firstSheetName];
-                          const rows = XLSX.utils.sheet_to_json(worksheet, {
-                            header: 1,
-                            defval: "",
-                          });
-
-                          return rows.slice(0, 15).map((row, rowIndex) => (
-                            <tr
-                              key={rowIndex}
-                              className={`border-b border-slate-100 ${
-                                rowIndex === 0
-                                  ? "bg-slate-50 font-bold text-slate-900"
-                                  : "hover:bg-slate-50"
-                              }`}
-                            >
-                              {row.map((cell, colIndex) => (
-                                <td
-                                  key={colIndex}
-                                  className="p-2.5 border-r border-slate-100 whitespace-nowrap min-w-[100px]"
-                                >
-                                  {cell !== undefined && cell !== null
-                                    ? String(cell)
-                                    : ""}
-                                </td>
-                              ))}
-                            </tr>
-                          ));
-                        })()}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                <SheetPreview workbook={previewWorkbook} />
               )}
 
               <div className="flex flex-col sm:flex-row gap-4 mb-6">
@@ -576,6 +584,153 @@ function StatCard({ label, value }) {
       <span className="text-lg font-bold text-slate-800 mt-1 block">
         {value}
       </span>
+    </div>
+  );
+}
+
+/* =========================================================
+    VISTA PREVIA (GTN y reportes NOM)
+========================================================= */
+
+function formatCell(cell) {
+  if (!cell || cell.v === undefined || cell.v === null) return "";
+  // Texto tal como se vería en Excel (fechas, moneda, %, etc.)
+  if (cell.w !== undefined && cell.w !== "") return String(cell.w);
+  if (cell.v instanceof Date) return cell.v.toLocaleDateString("es-CO");
+  if (typeof cell.v === "number") {
+    return cell.v.toLocaleString("es-CO", { maximumFractionDigits: 2 });
+  }
+  return String(cell.v);
+}
+
+function buildPreviewGrid(worksheet, maxRows) {
+  if (!worksheet || !worksheet["!ref"]) {
+    return { rows: [], total: 0, headerIdx: -1 };
+  }
+
+  const range = XLSX.utils.decode_range(worksheet["!ref"]);
+  const grid = [];
+
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const row = [];
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = worksheet[XLSX.utils.encode_cell({ r, c })];
+      row.push(formatCell(cell).trim());
+    }
+    grid.push(row);
+  }
+
+  // Quitar filas completamente vacías
+  const nonEmptyRows = grid.filter((row) => row.some((v) => v !== ""));
+  if (nonEmptyRows.length === 0) return { rows: [], total: 0, headerIdx: -1 };
+
+  // Quitar columnas completamente vacías
+  const colCount = nonEmptyRows[0].length;
+  const keepCols = [];
+  for (let c = 0; c < colCount; c++) {
+    if (nonEmptyRows.some((row) => row[c] !== "")) keepCols.push(c);
+  }
+  const compact = nonEmptyRows.map((row) => keepCols.map((c) => row[c]));
+
+  // Fila de encabezado: primera fila (de las 12 primeras) que tenga
+  // al menos 60% de las columnas llenas. Si no hay, la primera.
+  const filled = compact.map((row) => row.filter((v) => v !== "").length);
+  const maxFilled = Math.max(...filled.slice(0, 12));
+  let headerIdx = filled
+    .slice(0, 12)
+    .findIndex((n) => n >= Math.max(2, Math.ceil(maxFilled * 0.6)));
+  if (headerIdx < 0) headerIdx = 0;
+
+  return { rows: compact.slice(0, maxRows), total: compact.length, headerIdx };
+}
+
+function SheetPreview({ workbook, maxRows = 40 }) {
+  const [activeSheet, setActiveSheet] = useState(workbook.SheetNames[0]);
+  const sheetName = workbook.SheetNames.includes(activeSheet)
+    ? activeSheet
+    : workbook.SheetNames[0];
+
+  const { rows, total, headerIdx } = useMemo(
+    () => buildPreviewGrid(workbook.Sheets[sheetName], maxRows),
+    [workbook, sheetName, maxRows]
+  );
+
+  const isNumeric = (v) => /^-?[\d.,$%\s()-]+$/.test(v) && /\d/.test(v);
+
+  return (
+    <div className="mb-6 border border-slate-200 rounded-xl overflow-hidden bg-white">
+      <div className="p-4 bg-slate-100 font-semibold border-b border-slate-200 text-slate-700 flex items-center gap-2">
+        <Table className="w-5 h-5 text-blue-600" />
+        <span>Vista previa de datos procesados</span>
+      </div>
+
+      {/* PESTAÑAS DE HOJAS */}
+      {workbook.SheetNames.length > 1 && (
+        <div className="flex gap-1 px-3 pt-3 overflow-x-auto border-b border-slate-200 bg-white">
+          {workbook.SheetNames.map((name) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => setActiveSheet(name)}
+              className={`px-3 py-2 text-xs font-semibold rounded-t-lg whitespace-nowrap cursor-pointer border border-b-0 ${
+                name === sheetName
+                  ? "bg-blue-600 text-white border-blue-600"
+                  : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {rows.length === 0 ? (
+        <p className="p-6 text-sm text-slate-500 text-center">
+          Esta hoja no tiene datos para mostrar.
+        </p>
+      ) : (
+        <div className="overflow-auto max-h-96">
+          <table className="w-full text-left text-xs text-slate-700 border-collapse">
+            <tbody>
+              {rows.map((row, rowIndex) => {
+                const isHeader = rowIndex === headerIdx;
+                const isTitle = rowIndex < headerIdx;
+                return (
+                  <tr
+                    key={rowIndex}
+                    className={`border-b border-slate-100 ${
+                      isHeader
+                        ? "bg-blue-50 font-bold text-slate-900 sticky top-0"
+                        : isTitle
+                        ? "bg-slate-50 font-semibold text-slate-800"
+                        : "hover:bg-slate-50"
+                    }`}
+                  >
+                    {row.map((cell, colIndex) => (
+                      <td
+                        key={colIndex}
+                        className={`px-3 py-2 border-r border-slate-100 whitespace-nowrap min-w-[90px] ${
+                          !isHeader && !isTitle && isNumeric(cell)
+                            ? "text-right tabular-nums"
+                            : ""
+                        }`}
+                      >
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {total > rows.length && (
+        <p className="px-4 py-2 text-xs text-slate-500 bg-slate-50 border-t border-slate-200">
+          Mostrando {rows.length} de {total} filas. Descarga el Excel para ver todo.
+        </p>
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { detectReportType, processGenericReport } from "./genericProcessor";
 
 /* ============================================================
     HELPERS DE PARSEO / LECTURA (compartidos, para evitar
@@ -201,6 +202,9 @@ export const analyzeGTNFile = async (file) => {
 
   const sharedStrings = await loadSharedStrings(zip);
 
+  // Tipo de reporte detectado: "gtn" (flujo original) o "generic" (NOM714, NOM1571, ...)
+  const detected = await detectReportType(zip, sharedStrings);
+
   for (let i = 0; i < sheetFiles.length; i++) {
     const fileName = sheetFiles[i];
     const xmlText = await zip.files[fileName].async("text");
@@ -227,6 +231,8 @@ export const analyzeGTNFile = async (file) => {
     sheetNames: sheetsInfo.map((s) => s.name),
     sheetsInfo,
     mergesCount: totalMerges,
+    reportType: detected.type,
+    reportCode: detected.reportCode,
     metadata: {
       empresa: fileCompany || "EMPRESA DESCONOCIDA",
       nit: fileNit || "NIT NO ENCONTRADO",
@@ -235,11 +241,30 @@ export const analyzeGTNFile = async (file) => {
   };
 };
 
-export const processExcelWithJSZip = async (file) => {
+/**
+ * options.mode:
+ *   "auto"    (por defecto) -> detecta el tipo de archivo
+ *   "gtn"     -> fuerza el flujo original de columnarios GTN
+ *   "generic" -> fuerza el flujo genérico (NOM714, NOM1571, ...)
+ */
+export const processExcelWithJSZip = async (file, options = {}) => {
   const arrayBuffer = await file.arrayBuffer();
   const zip = await JSZip.loadAsync(arrayBuffer);
 
   const sharedStrings = await loadSharedStrings(zip);
+
+  const mode = options.mode || "auto";
+  const reportType =
+    mode === "auto" ? (await detectReportType(zip, sharedStrings)).type : mode;
+
+  if (reportType === "generic") {
+    await processGenericReport(zip, sharedStrings);
+    zip.__reportType = "generic";
+    zip.extractedMetadata = { empresa: "", nit: "", fecha: "", usuario: "" };
+    return zip;
+  }
+
+  zip.__reportType = "gtn";
 
   await ensureCenteredHeaderStyle(zip);
   await ensureCenterContinuousStyle(zip);
@@ -411,7 +436,7 @@ export const downloadProcessedExcel = async (zip, originalFileName) => {
 };
 
 /* ============================================================
-    FUNCIONES INTERNAS ACTUALIZADAS
+    FUNCIONES INTERNAS ACTUALIZADAS (flujo GTN original)
     ============================================================ */
 
 async function ensureCenteredHeaderStyle(zip) {
